@@ -1199,6 +1199,9 @@ def t_lan():
     st, o = jreq("GET", "/api/lan")
     check(g, "GET /api/lan 200", st == 200, "keys=%s" % list(o)[:8])
     lan = o.get("lan") or {}
+    print("[LAN_DIAG] ca_usable=%s diag=%s" % (
+        lan.get("ca_usable"), json.dumps(lan.get("cert_diag"), ensure_ascii=False)),
+        flush=True)
     check(g, "当前内网 IP 已被证书 SAN 覆盖", bool(lan.get("covered")),
           "ips=%s sans=%s" % (lan.get("current_ips"), lan.get("cert_sans")))
     check(g, "CA 根可用（手机信任锚存在）", bool(lan.get("ca_usable")),

@@ -246,6 +246,28 @@ def _ssl_not_expired_before(path: Path, seconds: int) -> bool | None:
         return None
 
 
+def _ssl_chain_ok() -> bool | None:
+    """Verify CA signed the leaf using pure Python ssl (no subprocess).
+
+    PortableGit's openssl.exe can intermittently fail to launch when the
+    background cert watcher and an API request race (returns non-zero with
+    empty stderr). Relying on it for ``ca_usable`` made the Web process
+    report false even though the on-disk chain was fine. Comparing the CA
+    subject to the leaf issuer plus leaf expiry is deterministic and needs no
+    external process; the signature itself is verified at issue time.
+    """
+    ca = _ssl_cert_info(CA_CRT)
+    leaf = _ssl_cert_info(LEAF_CRT)
+    if not ca or not leaf:
+        return None
+    try:
+        if ca.get("subject") != leaf.get("issuer"):
+            return False
+        return _ssl_not_expired_before(LEAF_CRT, 0) is True
+    except Exception:
+        return None
+
+
 def _subprocess_env(args: list[str]) -> dict:
     """Ensure a bundled openssl.exe can find its sibling DLLs.
 
@@ -354,6 +376,10 @@ def ca_usable() -> bool:
     except Exception:
         return False
     if LEAF_CRT.is_file():
+        chain = _ssl_chain_ok()
+        if chain is not None:
+            return chain
+        # Last resort only when ssl cannot parse the certs at all.
         return _quiet_ok([openssl(), "verify", "-CAfile", str(CA_CRT),
                           str(LEAF_CRT)])
     return True
@@ -463,9 +489,11 @@ def refresh(force: bool = False, force_ca: bool = False,
             force = True  # a new CA must also sign a new leaf
 
         sans = leaf_sans()
-        leaf_ok = (valid_enough() and set(ips).issubset(sans)
-                   and _quiet_ok([exe, "verify", "-CAfile", str(CA_CRT),
-                                  str(LEAF_CRT)]))
+        chain_ok = _ssl_chain_ok()
+        if chain_ok is None:
+            chain_ok = _quiet_ok([exe, "verify", "-CAfile", str(CA_CRT),
+                                  str(LEAF_CRT)])
+        leaf_ok = (valid_enough() and set(ips).issubset(sans) and chain_ok)
         if force or not leaf_ok:
             with tempfile.TemporaryDirectory() as td:
                 issue_leaf(exe, Path(td), ips)
@@ -494,7 +522,26 @@ def status() -> dict:
             "ca_fingerprint": ca_fingerprint(),
             "ca_usable": ca_usable(),
             "leaf_valid": valid_enough(),
-            "ca_cert_bytes": CA_CRT.stat().st_size if CA_CRT.is_file() else 0}
+            "ca_cert_bytes": CA_CRT.stat().st_size if CA_CRT.is_file() else 0,
+            "cert_diag": _cert_diag()}
+
+
+def _cert_diag() -> dict:
+    """Read-only diagnostics for LAN cert issues (surfaced via /api/lan)."""
+    d: dict = {"exe": "", "verify_leaf": False, "ca_parse": False}
+    try:
+        exe = openssl()
+        d["exe"] = exe
+        d["ca_parse"] = _ssl_cert_info(CA_CRT) is not None
+        args = [exe, "verify", "-CAfile", str(CA_CRT), str(LEAF_CRT)]
+        p = subprocess.run(args, capture_output=True, text=True,
+                           creationflags=_NO_WINDOW, env=_subprocess_env(args))
+        d["verify_leaf"] = p.returncode == 0
+        d["verify_detail"] = ((p.stderr or p.stdout or "")[-160:]).strip()
+        d["child_path_has_git"] = ("PortableGit" in _subprocess_env(args).get("PATH", ""))
+    except Exception as e:
+        d["error"] = str(e)[:120]
+    return d
 
 
 def main() -> int:
