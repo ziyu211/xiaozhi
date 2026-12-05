@@ -2213,6 +2213,41 @@ def t_kbtools():
           or _kt.kb_tools_active(), "")
 
 
+def t_weather_backup():
+    """Second weather source: wttr.in must NOT be a single point of failure.
+
+    wttr.in is free & flaky; when it hiccups the whole realtime intercept used
+    to collapse into the canned "offline model cannot fetch weather" refusal
+    (observed live). Open-Meteo is the in-process backup — verified here both
+    statically (wiring present) and live (lat,lon path returns real numbers).
+    """
+    g = "wx_backup"
+    try:
+        sys.path.insert(0, str(ROOT))
+        import kb.rag as _rag
+    except Exception as e:
+        check(g, "天气兜底可加载 kb.rag", False, "无法加载：%s" % e, warn=True)
+        return
+    src = (ROOT / "kb" / "rag.py").read_text(encoding="utf-8", errors="replace")
+    check(g, "wttr 失败时自动切换 open-meteo 兜底（源码接线）",
+          "fb = _open_meteo_answer(place, label, source)" in src
+          and "_CITY_COORDS" in src, "")
+    try:
+        a = _rag._open_meteo_answer("43.8171,125.3235", "长春", "指定城市")
+        check(g, "open-meteo 经纬度路径返回实时观测",
+              bool(a) and "℃" in a and "【长春" in a, (a or "None")[:90])
+    except Exception as e:
+        check(g, "open-meteo 经纬度路径返回实时观测", False,
+              "网络异常：%s" % e, warn=True)
+    try:
+        a2 = _rag._open_meteo_answer("长春", "长春", "指定城市")
+        check(g, "open-meteo 城市坐标表（GeoNames 中文歧义规避）",
+              bool(a2) and "℃" in a2, (a2 or "None")[:90])
+    except Exception as e:
+        check(g, "open-meteo 城市坐标表（GeoNames 中文歧义规避）", False,
+              "网络异常：%s" % e, warn=True)
+
+
 def t_correctness():
     """v2.5.27: P0 fixes — relevance gate, templates, memory scope, mixed PDF."""
     g = "correctness"
@@ -2446,7 +2481,7 @@ GROUPS = {
     "ocr": [t_ocr],
     "actions": [t_actions],
     "kbtools": [t_kbtools],
-    "correctness": [t_correctness],
+    "correctness": [t_weather_backup, t_correctness],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],

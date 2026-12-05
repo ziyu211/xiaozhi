@@ -1191,8 +1191,152 @@ def _wttr_desc(block: dict) -> str:
         if isinstance(d, list) and d and isinstance(d[0], dict):
             v = d[0].get("value")
             if v:
-                return str(v)
+                v = str(v).strip()  # wttr values carry trailing spaces
+                # lang_zh is often empty for less common conditions and the
+                # English value leaks into the answer ("Light freezing rain")
+                # — terrible for TTS. Translate the common set; unknown values
+                # pass through unchanged rather than guessed.
+                return _WTTR_CN.get(v.lower(), v)
     return ""
+
+
+# wttr.in weatherDesc (English) -> 中文。覆盖 wttr.in 的常用集合即可。
+_WTTR_CN = {
+    "clear": "晴", "sunny": "晴", "mostly sunny": "晴间多云",
+    "partly cloudy": "局部多云", "partly sunny": "局部多云",
+    "mostly cloudy": "多云转阴", "cloudy": "多云", "overcast": "阴",
+    "fog": "雾", "freezing fog": "冻雾", "mist": "薄雾",
+    "light rain": "小雨", "light drizzle": "毛毛雨", "drizzle": "毛毛雨",
+    "patchy light drizzle": "零星小雨", "light rain shower": "小阵雨",
+    "light showers of rain": "小阵雨", "moderate rain": "中雨",
+    "heavy rain": "大雨", "heavy rain shower": "强阵雨",
+    "moderate or heavy rain shower": "强阵雨",
+    "thundery outbreaks possible": "可能有雷雨",
+    "moderate or heavy rain with thunder": "雷阵雨",
+    "patchy rain possible": "可能有小雨", "patchy rain nearby": "周边有小雨",
+    "light snow": "小雪", "light snow showers": "小阵雪",
+    "moderate snow": "中雪", "heavy snow": "大雪", "patchy snow possible": "可能有小雪",
+    "light freezing rain": "冻雨", "moderate or heavy freezing rain": "冻雨",
+    "light sleet": "雨夹雪", "sleet": "雨夹雪", "light sleet showers": "雨夹雪阵",
+    "blowing snow": "吹雪", "blizzard": "暴风雪", "ice pellets": "冰粒",
+    "hail": "冰雹", "patchy light snow": "零星小雪",
+    "light snow, light winds": "小雪", "clear/sunny": "晴",
+}
+
+
+# WMO weather codes (open-meteo) -> 中文。
+_WMO_CN = {
+    0: "晴", 1: "基本晴", 2: "局部多云", 3: "阴",
+    45: "雾", 48: "雾凇",
+    51: "毛毛雨", 53: "毛毛雨", 55: "浓毛毛雨",
+    56: "冻毛毛雨", 57: "浓冻毛毛雨",
+    61: "小雨", 63: "中雨", 65: "大雨",
+    66: "冻雨", 67: "强冻雨",
+    71: "小雪", 73: "中雪", 75: "大雪", 77: "雪粒",
+    80: "小阵雨", 81: "阵雨", 82: "强阵雨",
+    85: "小阵雪", 86: "阵雪",
+    95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "强雷阵雨伴冰雹",
+}
+
+
+# 主要城市坐标表（与 _WEATHER_CITIES 对应）。GeoNames 中文检索歧义严重
+# （「长春」前 10 命中全是村镇），内置坐标是确定性、离线可用的首选路径。
+_CITY_COORDS = {
+    "北京": (39.9042, 116.4074), "上海": (31.2304, 121.4737),
+    "广州": (23.1291, 113.2644), "深圳": (22.5431, 114.0579),
+    "天津": (39.3434, 117.3616), "重庆": (29.5630, 106.5516),
+    "杭州": (30.2741, 120.1551), "南京": (32.0603, 118.7969),
+    "苏州": (31.2989, 120.5853), "成都": (30.5728, 104.0668),
+    "武汉": (30.5928, 114.3055), "西安": (34.3416, 108.9398),
+    "长沙": (28.2282, 112.9388), "郑州": (34.7466, 113.6254),
+    "青岛": (36.0671, 120.3826), "济南": (36.6512, 117.1201),
+    "合肥": (31.8206, 117.2272), "福州": (26.0745, 119.2965),
+    "厦门": (24.4798, 118.0894), "昆明": (24.8801, 102.8329),
+    "兰州": (36.0611, 103.8343), "贵阳": (26.6470, 106.6302),
+    "南宁": (22.8170, 108.3665), "海口": (20.0444, 110.1999),
+    "三亚": (18.2528, 109.5119), "石家庄": (38.0428, 114.5149),
+    "太原": (37.8706, 112.5489), "沈阳": (41.8057, 123.4315),
+    "大连": (38.9140, 121.6147), "长春": (43.8171, 125.3235),
+    "哈尔滨": (45.8038, 126.5350), "乌鲁木齐": (43.8256, 87.6168),
+    "拉萨": (29.6520, 91.1721), "呼和浩特": (40.8424, 111.7500),
+    "银川": (38.4872, 106.2309), "西宁": (36.6171, 101.7782),
+    "宁波": (29.8683, 121.5440), "无锡": (31.4912, 120.3119),
+    "佛山": (23.0218, 113.1219), "东莞": (23.0207, 113.7518),
+    "珠海": (22.2710, 113.5767), "中山": (22.5176, 113.3927),
+    "香港": (22.3193, 114.1694), "澳门": (22.1987, 113.5439),
+    "台北": (25.0330, 121.5654),
+}
+
+
+def _open_meteo_answer(place: str, label: str, source: str) -> str | None:
+    """Backup weather source (open-meteo.com, free & keyless).
+
+    wttr.in is a best-effort free service and fails intermittently; without a
+    second source a single upstream hiccup degrades the whole realtime answer
+    into the canned "offline model cannot fetch weather" refusal. Accepts the
+    same *place* contract as _weather_answer: a "lat,lon" pair (the common
+    auto-located case — no geocoding needed) or a city name resolved via the
+    open-meteo geocoder. Returns None when open-meteo is also unreachable.
+    """
+    try:
+        coords = place
+        m = re.match(r"^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$", place)
+        if not m:
+            key = place.strip().rstrip("市")
+            known = _CITY_COORDS.get(place) or _CITY_COORDS.get(key)
+            if known:
+                coords = "%.4f,%.4f" % known
+            else:
+                gurl = ("https://geocoding-api.open-meteo.com/v1/search?name=%s"
+                        "&count=10&language=zh&format=json"
+                        % urllib.parse.quote(place))
+                greq = urllib.request.Request(gurl, headers={"User-Agent": _CURL_UA})
+                with urllib.request.urlopen(greq, timeout=8) as resp:
+                    g = json.loads(resp.read().decode("utf-8", "replace"))
+                hits = g.get("results") or []
+                if not hits:
+                    return None
+                # GeoNames Chinese-name search is ambiguous: 「长春」 resolves
+                # to villages before 吉林长春. Largest population wins; ties
+                # fall back to the API's first hit.
+                best = max(hits, key=lambda h: int(h.get("population") or 0))
+                coords = "%s,%s" % (best["latitude"], best["longitude"])
+        url = ("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s"
+               "&current=temperature_2m,apparent_temperature,"
+               "relative_humidity_2m,wind_speed_10m,weather_code"
+               "&daily=weather_code,temperature_2m_max,temperature_2m_min,"
+               "precipitation_probability_max&forecast_days=2&timezone=auto"
+               % (coords.split(",")[0], coords.split(",")[1]))
+        req = urllib.request.Request(url, headers={"User-Agent": _CURL_UA})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            d = json.loads(resp.read().decode("utf-8", "replace"))
+        cur = d.get("current") or {}
+        t = cur.get("temperature_2m", "?")
+        feels = cur.get("apparent_temperature", "?")
+        hum = cur.get("relative_humidity_2m", "?")
+        wind = cur.get("wind_speed_10m", "?")
+        desc = _WMO_CN.get(cur.get("weather_code"), "多云")
+        obs = ("【%s｜%s】当前实时天气：%s，气温 %s℃，体感 %s℃，湿度 %s%%，风速 %s km/h"
+               % (label, source, desc, t, feels, hum, wind))
+        days = d.get("daily") or {}
+        fc = ""
+        dates = days.get("time") or []
+        for i, tag in ((0, "今日"), (1, "明日")):
+            if i >= len(dates):
+                break
+            code = (days.get("weather_code") or [None] * 2)[i]
+            mx = (days.get("temperature_2m_max") or ["?"] * 2)[i]
+            mn = (days.get("temperature_2m_min") or ["?"] * 2)[i]
+            rain = (days.get("precipitation_probability_max") or ["?"] * 2)[i]
+            fc += "\n%s（%s）：%s，%s~%s℃，降雨概率 %s%%" % (
+                tag, dates[i], _WMO_CN.get(code, "多云"), mn, mx, rain)
+        hint = ""
+        if "自动定位" in source:
+            hint = ("\n（未指定城市时按本机公网出口 IP 定位，出口位置可能与您实际所在地不符；"
+                    "要固定查当地天气，请直接说城市名，或在「引擎状态 → 所在地城市」设置一次。）")
+        return "%s（来源 open-meteo 实时观测）%s%s" % (obs, fc, hint)
+    except Exception:  # noqa: BLE001 - caller falls through to error text
+        return None
 
 
 def _weather_answer(place: str, label: str | None = None,
@@ -1241,6 +1385,12 @@ def _weather_answer(place: str, label: str | None = None,
                     "要固定查当地天气，请直接说城市名，或在「引擎状态 → 所在地城市」设置一次。）")
         return "%s（来源 wttr.in 实时观测）%s%s" % (obs, fc, hint)
     except Exception as e:  # noqa: BLE001
+        # wttr.in is flaky (rate limits / transient DNS issues). The backup
+        # source keeps a city-less voice question ("今天天气怎么样") from
+        # collapsing into the canned offline refusal.
+        fb = _open_meteo_answer(place, label, source)
+        if fb:
+            return fb
         return "搜索失败：%s: %s" % (type(e).__name__, e)
 
 
