@@ -246,9 +246,29 @@ def _ssl_not_expired_before(path: Path, seconds: int) -> bool | None:
         return None
 
 
+def _subprocess_env(args: list[str]) -> dict:
+    """Ensure a bundled openssl.exe can find its sibling DLLs.
+
+    PortableGit's openssl.exe needs libcrypto-3-x64.dll / libssl-3-x64.dll
+    from its own ``usr/bin`` directory. The Web process is spawned with the
+    shell's PATH *before* WorkBuddy injected that directory, so the exe was
+    found by our fallback but silently failed to start (non-zero, empty
+    stderr). Prepending the exe's directory to the child PATH fixes this
+    without depending on how the parent was launched.
+    """
+    env = os.environ.copy()
+    try:
+        exe_dir = str(Path(args[0]).resolve().parent)
+        cur = env.get("PATH", "")
+        env["PATH"] = exe_dir + os.pathsep + cur if cur else exe_dir
+    except Exception:
+        pass
+    return env
+
+
 def run(args: list[str]) -> str:
     p = subprocess.run(args, capture_output=True, text=True,
-                       creationflags=_NO_WINDOW)
+                       creationflags=_NO_WINDOW, env=_subprocess_env(args))
     if p.returncode != 0:
         raise RuntimeError("%s 失败：%s" %
                            (" ".join(args[:3]), (p.stderr or p.stdout)[-400:]))
@@ -258,7 +278,8 @@ def run(args: list[str]) -> str:
 def _quiet_ok(args: list[str]) -> bool:
     try:
         return subprocess.run(args, capture_output=True, text=True,
-                              creationflags=_NO_WINDOW).returncode == 0
+                              creationflags=_NO_WINDOW,
+                              env=_subprocess_env(args)).returncode == 0
     except OSError:
         return False
 
