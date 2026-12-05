@@ -8,7 +8,7 @@ import urllib.request
 
 import numpy as np
 
-from . import client, config, kbtools, legal_aliases, store, tools
+from . import client, config, kbtools, legal_aliases, rewrite, store, tools
 
 SYSTEM_PROMPT = (
     "你是本地知识库助手。回答前先参考【内部知识库检索结果】（仅用于辅助），"
@@ -191,7 +191,8 @@ def _hybrid_idx(scores: np.ndarray, rows: list, fts: dict[int, float],
 
 
 def _hits_fts_only(query: str, top_k: int, collection_id: int | None,
-                   mode: str, min_score: float | None = None
+                   mode: str, min_score: float | None = None,
+                   collection_ids: list[int] | None = None
                    ) -> tuple[list[dict], str, int]:
     """Vector channel unavailable: FTS5 takes weight 1.0 (智枢 fallback).
 
@@ -200,10 +201,12 @@ def _hits_fts_only(query: str, top_k: int, collection_id: int | None,
     different strictness. (Before, the parameter was silently ignored on
     this path, which is worse than a documented scale difference.)
     """
-    fts = store.fts_scores(query, collection_id, config.FTS_CANDIDATES)
+    fts = store.fts_scores(query, collection_id, config.FTS_CANDIDATES,
+                           collection_ids=collection_ids)
     if not fts:
         return [], mode, 0
-    rows = store.all_vectors(collection_id=collection_id, require_vec=False)
+    rows = store.all_vectors(collection_id=collection_id, require_vec=False,
+                             collection_ids=collection_ids)
     row_by_id = {int(r["id"]): i for i, r in enumerate(rows)}
     pairs = [(cid, v) for cid, v in fts.items() if cid in row_by_id]
     if min_score is not None:
@@ -219,13 +222,16 @@ def _hits_fts_only(query: str, top_k: int, collection_id: int | None,
 _VEC_CACHE: dict = {}
 
 
-def _vector_matrix(collection_id: int | None, mode: str, dim: int):
+def _vector_matrix(collection_id: int | None, mode: str, dim: int,
+                   collection_ids: list[int] | None = None):
     """Cache the vector matrix by store write-version (no stale results)."""
-    key = (collection_id, mode, dim, store.vector_version())
+    scope = (tuple(collection_ids) if collection_ids is not None else None)
+    key = (collection_id, scope, mode, dim, store.vector_version())
     hit = _VEC_CACHE.get(key)
     if hit is not None:
         return hit
-    rows = [r for r in store.all_vectors(collection_id=collection_id)
+    rows = [r for r in store.all_vectors(collection_id=collection_id,
+                                         collection_ids=collection_ids)
             if r["vec_mode"] == mode and r["dim"] == dim
             and len(r["vec"]) == dim * 4]
     if not rows:
@@ -239,7 +245,8 @@ def _vector_matrix(collection_id: int | None, mode: str, dim: int):
 
 def _hits(query: str, top_k: int, collection_id: int | None,
           min_score: float | None,
-          precomputed: tuple | None = None) -> tuple[list[dict], str, int]:
+          precomputed: tuple | None = None,
+          collection_ids: list[int] | None = None) -> tuple[list[dict], str, int]:
     # Legal colloquialism expansion: "离婚冷静期" never appears verbatim in the
     # statute ("撤回离婚登记申请"), so FTS trigram returns nothing and pure
     # vector retrieval gets flooded by the larger English translation chunks.
@@ -252,21 +259,40 @@ def _hits(query: str, top_k: int, collection_id: int | None,
     # re-embed instead of mixing two different queries' vectors.
     if lang_boost:
         precomputed = None
+    # P3 (hermes-inspired): optional LLM rewrite of long/convoluted questions.
+    # The rewrite adds a SECOND vector channel — the FTS channel and the
+    # original query's vector are both kept, so a bad rewrite can lower
+    # ranking quality but can never remove a hit. Only for fresh embeds
+    # (agent_ask's precomputed vector path keeps its latency budget).
+    rewrite_q = None
+    if precomputed is None:
+        rewrite_q = rewrite.rewrite_query(query)
+    texts = [retrieval_q] + ([rewrite_q] if rewrite_q else [])
     # ask()/agent_ask() already embedded the query for memory recall: reuse it
     # instead of paying a second HTTP round-trip to the embedding engine.
     if precomputed is not None:
         qvecs, dim, mode = precomputed
     else:
-        qvecs, dim, mode = client.embed_texts([retrieval_q])
-    fts = (store.fts_scores(retrieval_q, collection_id, config.FTS_CANDIDATES)
+        qvecs, dim, mode = client.embed_texts(texts)
+    fts = (store.fts_scores(retrieval_q, collection_id, config.FTS_CANDIDATES,
+                            collection_ids=collection_ids)
            if config.HYBRID_ENABLED else {})
     if not qvecs or qvecs[0] is None:
-        return _hits_fts_only(retrieval_q, top_k, collection_id, mode, min_score)
+        return _hits_fts_only(retrieval_q, top_k, collection_id, mode,
+                              min_score, collection_ids)
     q = np.frombuffer(qvecs[0], dtype="<f4")
-    rows, mat = _vector_matrix(collection_id, mode, dim)
+    rows, mat = _vector_matrix(collection_id, mode, dim,
+                               collection_ids=collection_ids)
     if not rows:
         return [], mode, 0
+    # Element-wise MAX over the query vectors: a chunk matching either the
+    # original question or the rewritten search string scores its best.
     scores = mat @ q
+    if rewrite_q:
+        for extra in qvecs[1:]:
+            if extra is None or len(extra) != len(qvecs[0]):
+                continue
+            scores = np.maximum(scores, mat @ np.frombuffer(extra, dtype="<f4"))
     if fts:
         idx = _hybrid_idx(scores, rows, fts, top_k, min_score,
                           lang_boost=lang_boost)
@@ -299,11 +325,13 @@ def _hits(query: str, top_k: int, collection_id: int | None,
 
 def search(query: str, top_k: int | None = None,
            collection_id: int | None = None,
-           min_score: float | None = None) -> dict:
+           min_score: float | None = None,
+           collection_ids: list[int] | None = None) -> dict:
     query = (query or "").strip()
     if not query:
         return {"hits": [], "mode": "", "error": "查询不能为空"}
-    hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id, min_score)
+    hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id,
+                              min_score, collection_ids=collection_ids)
     # HARD GUARD: local-hash is an offline FALLBACK (256-d hashing vectors),
     # NOT a real embedding. Documents are stored with the real llama-server
     # vectors (768-d), so a local-hash query can never match them: it returns
@@ -704,7 +732,8 @@ def ask(query: str, top_k: int | None = None,
         min_score: float | None = None,
         brief: bool = False,
         history: list[dict] | None = None,
-        owner: str | None = None) -> dict:
+        owner: str | None = None,
+        collection_ids: list[int] | None = None) -> dict:
     """RAG answer that always goes through the local LLM.
 
     The relevance gate decides *which prompt* the generator sees, not whether
@@ -727,7 +756,8 @@ def ask(query: str, top_k: int | None = None,
 
     # Retrieve without a threshold first so we can tell "no vectors" from
     # "vectors exist but none are relevant".
-    hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id, None)
+    hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id,
+                              None, collection_ids=collection_ids)
     if min_score is not None:
         hits = [h for h in hits if h["score"] >= min_score]
     base = {"hits": hits, "mode": mode, "candidates": total,
@@ -2049,7 +2079,8 @@ def agent_ask(query: str, top_k: int | None = None,
               brief: bool = False,
               history: list[dict] | None = None,
               on_event=None,
-              owner: str | None = None) -> dict:
+              owner: str | None = None,
+              collection_ids: list[int] | None = None) -> dict:
     """RAG answer through the tool-calling agent loop.
 
     Same relevance gating and answer guarding as :func:`ask`, but the generator
@@ -2138,7 +2169,7 @@ def agent_ask(query: str, top_k: int | None = None,
     mblock = _memory_block(memories)
 
     hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id, None,
-                              precomputed=pre)
+                              precomputed=pre, collection_ids=collection_ids)
     if min_score is not None:
         hits = [h for h in hits if h["score"] >= min_score]
     base = {"hits": hits, "mode": mode, "candidates": total,

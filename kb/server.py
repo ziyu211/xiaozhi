@@ -376,9 +376,10 @@ def _collection_state(mode: str, modes: str | None, n_docs: int) -> dict:
             "status": "需重建" if stale else ("空库" if not n_docs else "正常")}
 
 
-def _collections_payload() -> dict:
+def _collections_payload(owner: str | None = None,
+                         is_admin: bool = True) -> dict:
     mode = client.current_mode()
-    items = store.list_collections()
+    items = store.list_collections(owner, is_admin)
     for c in items:
         c.update(_collection_state(mode, c.get("modes"), c["n_docs"]))
     return {"items": items, "default_id": store.default_collection_id(),
@@ -511,6 +512,25 @@ class Handler(BaseHTTPRequestHandler):
     def _is_admin(self) -> bool:
         return bool(getattr(self, "user", None)
                     and self.user.get("r") == "admin")
+
+    def _search_scope(self, cid: int | None
+                      ) -> tuple[int | None, list[int] | None, str | None]:
+        """Resolve the retrieval scope for the requesting account.
+
+        Returns ``(cid, collection_ids, error)``. Admins get the request
+        unchanged (``collection_ids=None`` = unrestricted). Ordinary users
+        may only touch collections that are shared (owner IS NULL) or their
+        own: an explicit foreign collection id is rejected, and an
+        "all libraries" request is narrowed to the visible id list.
+        """
+        if self._is_admin():
+            return cid, None, None
+        visible = store.visible_collection_ids(self.user["u"], False)
+        if cid is not None:
+            if cid not in visible:
+                return cid, None, "无权访问该知识库"
+            return cid, None, None
+        return None, visible, None
 
     def _cookie_secure(self) -> str:
         """Append "; Secure" only when this response goes over TLS.
@@ -711,11 +731,19 @@ class Handler(BaseHTTPRequestHandler):
                     _document_state(docs, client.current_mode())
                     c["documents"] = docs
                     return self._json(c)
-                return self._json(_collections_payload())
+                return self._json(_collections_payload(
+                    self.user["u"], self._is_admin()))
             if u.path == "/api/documents":
                 raw = q.get("collection_id", [None])[0]
                 cid = int(raw) if raw and raw != "0" else None
-                items = store.list_documents(cid)
+                cids = None
+                if not self._is_admin():
+                    visible = store.visible_collection_ids(self.user["u"], False)
+                    if cid is None:
+                        cids = visible  # only docs inside visible collections
+                    elif cid not in visible:
+                        return self._json({"error": "无权访问该知识库"}, 403)
+                items = store.list_documents(cid, collection_ids=cids)
                 _document_state(items, client.current_mode())
                 return self._json({"items": items, "collection_id": cid,
                                    "active_mode": client.current_mode()})
@@ -1034,8 +1062,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/collections":
                 if not self._is_admin():
                     return self._json({"error": "需要管理员权限"}, 403)
+                # Default stays SHARED (owner=NULL) so existing single-admin
+                # workflows see new collections; pass {"owner": "user"} to
+                # explicitly make one private to that account.
+                owner = str(body.get("owner") or "").strip() or None
                 return self._json({"id": store.create_collection(
-                    body.get("name", ""), body.get("description", ""))})
+                    body.get("name", ""), body.get("description", ""),
+                    owner=owner)})
             if u.path == "/api/collections/update":
                 if not self._is_admin():
                     return self._json({"error": "需要管理员权限"}, 403)
@@ -1116,6 +1149,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = (body.get("query") or "").strip()
                 if not query:
                     return self._json({"error": "query 不能为空"}, 400)
+                cid, cids, scope_err = self._search_scope(cid)
+                if scope_err:
+                    return self._json({"error": scope_err}, 403)
                 conv_id = body.get("conversation_id")
                 try:
                     conv_id = int(conv_id) if conv_id else 0
@@ -1149,7 +1185,8 @@ class Handler(BaseHTTPRequestHandler):
                     res["collection_id"] = cid
                     return self._json(res)
                 if body.get("mode") == "search":
-                    res = rag.search(query, top_k, cid, min_score)
+                    res = rag.search(query, top_k, cid, min_score,
+                                     collection_ids=cids)
                     answer = "已检索到 %d 条相关片段（仅检索模式，未调用生成模型）。" % len(res.get("hits", []))
                     note = "仅检索"
                     # Align the payload with the normal /api/chat branch; the
@@ -1163,7 +1200,8 @@ class Handler(BaseHTTPRequestHandler):
                     res = rag.agent_ask(query, top_k, cid, min_score,
                                         brief=bool(body.get("brief")),
                                         history=history,
-                                        owner=self.user["u"])
+                                        owner=self.user["u"],
+                                        collection_ids=cids)
                     answer = res.get("answer") or "未生成答案，请查看下方命中片段。"
                     note = res.get("note", "")
                     # Long-term memory: persist any preference/fact learned now.
@@ -1182,6 +1220,9 @@ class Handler(BaseHTTPRequestHandler):
                 query = (body.get("query") or "").strip()
                 if not query:
                     return self._json({"error": "query 不能为空"}, 400)
+                cid, cids, scope_err = self._search_scope(cid)
+                if scope_err:
+                    return self._json({"error": scope_err}, 403)
                 conv_id = body.get("conversation_id")
                 try:
                     conv_id = int(conv_id) if conv_id else 0
@@ -1241,7 +1282,8 @@ class Handler(BaseHTTPRequestHandler):
                     res = rag.agent_ask(query, top_k, cid, min_score,
                                         brief=bool(body.get("brief")),
                                         history=history, on_event=_emit,
-                                        owner=self.user["u"])
+                                        owner=self.user["u"],
+                                        collection_ids=cids)
                     answer = res.get("answer") or "未生成答案，请查看下方命中片段。"
                     store.add_message(conv_id, "assistant", answer,
                                       res.get("hits", []), res.get("mode", ""),
@@ -1265,15 +1307,22 @@ class Handler(BaseHTTPRequestHandler):
                                "collection_id": cid})
                 return
             if u.path == "/api/search":
+                cid, cids, scope_err = self._search_scope(cid)
+                if scope_err:
+                    return self._json({"error": scope_err}, 403)
                 return self._json(rag.search(body.get("query", ""), top_k,
-                                             cid, min_score))
+                                             cid, min_score,
+                                             collection_ids=cids))
             if u.path == "/api/ask":
                 # Legacy stateless ask; now routed through the tool-calling
                 # agent loop too (get_time / calc / date_add / run_python).
+                cid, cids, scope_err = self._search_scope(cid)
+                if scope_err:
+                    return self._json({"error": scope_err}, 403)
                 kbtools.set_request_ctx(self._is_admin(), _start_task)
                 return self._json(rag.agent_ask(
                     body.get("query", ""), top_k, cid, min_score,
-                    owner=self.user["u"]))
+                    owner=self.user["u"], collection_ids=cids))
             if u.path == "/api/memories/delete":
                 if not self._is_admin():
                     return self._json({"error": "需要管理员权限"}, 403)

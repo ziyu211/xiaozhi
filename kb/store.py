@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS collections (
     name        TEXT UNIQUE NOT NULL,
     description TEXT DEFAULT '',
     is_default  INTEGER DEFAULT 0,
+    owner       TEXT,
     created_at  TEXT,
     updated_at  TEXT
 );
@@ -247,6 +248,14 @@ def init_db() -> int:
         mcols = {r["name"] for r in con.execute("PRAGMA table_info(memory_entries)")}
         if "owner" not in mcols:
             con.execute("ALTER TABLE memory_entries ADD COLUMN owner TEXT")
+        # Collection-level ownership (v2.5.53): documents/chunks inherit the
+        # visibility of the collection they belong to. Existing collections
+        # stay owner=NULL = SHARED on purpose — pre-multiuser corpora (the
+        # legal library) must remain visible to every account, unlike
+        # conversations/memory which were backfilled to 'admin'.
+        kcols = {r["name"] for r in con.execute("PRAGMA table_info(collections)")}
+        if "owner" not in kcols:
+            con.execute("ALTER TABLE collections ADD COLUMN owner TEXT")
         # Pre-multiuser rows belonged to the seeded admin; keep them visible
         # to that account and invisible to newly created members.
         con.execute("UPDATE conversations SET owner='admin' WHERE owner IS NULL")
@@ -317,8 +326,16 @@ def default_collection_id() -> int:
         return int(row["id"]) if row else 1
 
 
-def list_collections() -> list[dict]:
+def list_collections(owner: str | None = None,
+                     is_admin: bool = True) -> list[dict]:
     with _LOCK, _conn() as con:
+        # Non-admin accounts only see shared collections (owner IS NULL)
+        # plus their own; admins see everything.
+        where = ""
+        args: list = []
+        if not is_admin and owner is not None:
+            where = " WHERE c.owner IS NULL OR c.owner=? "
+            args = [owner]
         rows = con.execute(
             "SELECT c.*, "
             "(SELECT COUNT(*) FROM documents d WHERE d.collection_id=c.id) AS n_docs, "
@@ -328,8 +345,25 @@ def list_collections() -> list[dict]:
             " WHERE d.collection_id=c.id AND k.vec IS NOT NULL) AS n_vectors, "
             "(SELECT GROUP_CONCAT(DISTINCT d.vec_mode) FROM documents d "
             " WHERE d.collection_id=c.id) AS modes "
-            "FROM collections c ORDER BY c.is_default DESC, c.id").fetchall()
+            "FROM collections c%s ORDER BY c.is_default DESC, c.id" % where,
+            args).fetchall()
         return [dict(r) for r in rows]
+
+
+def visible_collection_ids(owner: str | None,
+                           is_admin: bool) -> list[int] | None:
+    """Retrieval scope for the requesting account.
+
+    Returns ``None`` when there is no restriction (admins), otherwise the
+    ids of collections the account may search (shared + own).
+    """
+    if is_admin:
+        return None
+    with _LOCK, _conn() as con:
+        rows = con.execute(
+            "SELECT id FROM collections WHERE owner IS NULL OR owner=?",
+            (owner,)).fetchall()
+    return [int(r["id"]) for r in rows]
 
 
 def get_collection(cid: int) -> dict | None:
@@ -338,7 +372,8 @@ def get_collection(cid: int) -> dict | None:
         return dict(row) if row else None
 
 
-def create_collection(name: str, description: str = "") -> int:
+def create_collection(name: str, description: str = "",
+                      owner: str | None = None) -> int:
     name = " ".join((name or "").split())[:60]
     if not name:
         raise ValueError("知识库名称不能为空")
@@ -346,8 +381,9 @@ def create_collection(name: str, description: str = "") -> int:
         if con.execute("SELECT 1 FROM collections WHERE name=?", (name,)).fetchone():
             raise ValueError("已存在同名知识库：%s" % name)
         cur = con.execute(
-            "INSERT INTO collections(name,description,is_default,created_at,updated_at) "
-            "VALUES(?,?,0,?,?)", (name, description or "", _now(), _now()))
+            "INSERT INTO collections(name,description,is_default,owner,"
+            "created_at,updated_at) VALUES(?,?,0,?,?,?)",
+            (name, description or "", owner, _now(), _now()))
         return int(cur.lastrowid)
 
 
@@ -509,14 +545,15 @@ def replace_chunks(doc_id: int, chunks: list[str], vecs: list[bytes | None],
         return True
 
 
-def list_documents(collection_id: int | None = None) -> list[dict]:
+def list_documents(collection_id: int | None = None,
+                   collection_ids: list[int] | None = None) -> list[dict]:
     with _LOCK, _conn() as con:
+        frag, sargs = _scope_sql(collection_id, collection_ids)
         return [dict(r) for r in con.execute(
             "SELECT d.id,d.path,d.name,d.kind,d.size,d.mtime,d.added_at,d.n_chunks,"
             "d.vec_mode,d.collection_id,d.raw_path,c.name AS collection_name "
             "FROM documents d LEFT JOIN collections c ON c.id=d.collection_id "
-            "WHERE (? IS NULL OR d.collection_id=?) ORDER BY d.id DESC",
-            (collection_id, collection_id))]
+            "WHERE 1=1%s ORDER BY d.id DESC" % frag, tuple(sargs))]
 
 
 def get_document(doc_id: int) -> dict | None:
@@ -554,9 +591,29 @@ def delete_document(doc_id: int) -> bool:
         return removed
 
 
+def _scope_sql(collection_id: int | None,
+               collection_ids: list[int] | None) -> tuple[str, list]:
+    """WHERE fragment restricting a query to the visible collection scope.
+
+    ``collection_ids`` (multi-collection scope, mutually exclusive with
+    ``collection_id``) comes from :func:`visible_collection_ids`. An empty
+    id list means "nothing visible" and must match no rows at all.
+    """
+    if collection_ids is not None:
+        ids = [int(c) for c in collection_ids]
+        if not ids:
+            return (" AND 1=0", [])
+        marks = ",".join("?" * len(ids))
+        return (" AND d.collection_id IN (%s)" % marks, ids)
+    if collection_id is not None:
+        return (" AND d.collection_id=?", [collection_id])
+    return ("", [])
+
+
 def all_vectors(mode: str | None = None,
                 collection_id: int | None = None,
-                require_vec: bool = True) -> list[sqlite3.Row]:
+                require_vec: bool = True,
+                collection_ids: list[int] | None = None) -> list[sqlite3.Row]:
     with _LOCK, _conn() as con:
         sql = ("SELECT c.id, c.doc_id, c.ord, c.text, c.vec, c.dim, d.name AS doc_name, "
                "d.path AS doc_path, d.vec_mode FROM chunks c "
@@ -567,9 +624,9 @@ def all_vectors(mode: str | None = None,
         if mode:
             sql += " AND d.vec_mode = ?"
             args.append(mode)
-        if collection_id is not None:
-            sql += " AND d.collection_id = ?"
-            args.append(collection_id)
+        frag, sargs = _scope_sql(collection_id, collection_ids)
+        sql += frag
+        args.extend(sargs)
         return con.execute(sql, tuple(args)).fetchall()
 
 
@@ -582,7 +639,8 @@ def _fts_query(query: str) -> str:
 
 
 def _like_scores(query: str, collection_id: int | None,
-                 limit: int) -> dict[int, float]:
+                 limit: int, collection_ids: list[int] | None = None
+                 ) -> dict[int, float]:
     """Substring fallback for short CJK queries that produce no trigram."""
     clean = re.sub(r"[^\w\u4e00-\u9fff]+", " ", query or "").strip()
     parts = [p for p in clean.split() if p]
@@ -592,14 +650,14 @@ def _like_scores(query: str, collection_id: int | None,
     # otherwise a literal % or _ in the query acts as a wildcard.
     clauses = " OR ".join("c.text LIKE ? ESCAPE '\\'" for _ in parts)
     params = ["%%%s%%" % p.replace("%", "\\%").replace("_", "\\_") for p in parts]
+    frag, sargs = _scope_sql(collection_id, collection_ids)
     try:
         with _LOCK, _conn() as con:
             rows = con.execute(
                 "SELECT c.id AS cid, c.text AS txt FROM chunks c "
                 "JOIN documents d ON d.id=c.doc_id "
-                "WHERE (%s) AND (? IS NULL OR d.collection_id=?) "
-                "LIMIT ?" % clauses,
-                (*params, collection_id, collection_id, limit * 4)).fetchall()
+                "WHERE (%s)%s LIMIT ?" % (clauses, frag),
+                (*params, *sargs, limit * 4)).fetchall()
     except sqlite3.Error:
         return {}
     # Rank by total occurrences of the query parts, then normalise.
@@ -613,7 +671,8 @@ def _like_scores(query: str, collection_id: int | None,
 
 
 def fts_scores(query: str, collection_id: int | None = None,
-               limit: int = 40) -> dict[int, float]:
+               limit: int = 40,
+               collection_ids: list[int] | None = None) -> dict[int, float]:
     """Return {chunk_id: relevance in [0,1]} ranked by FTS5 trigram bm25.
 
     Short queries (<3 chars) yield no trigram tokens, so a LIKE substring
@@ -621,7 +680,9 @@ def fts_scores(query: str, collection_id: int | None = None,
     """
     q = _fts_query(query)
     if not q:
-        return _like_scores(query, collection_id, limit) if FTS_AVAILABLE else {}
+        return (_like_scores(query, collection_id, limit, collection_ids)
+                if FTS_AVAILABLE else {})
+    frag, sargs = _scope_sql(collection_id, collection_ids)
     if FTS_AVAILABLE:
         try:
             with _LOCK, _conn() as con:
@@ -630,10 +691,9 @@ def fts_scores(query: str, collection_id: int | None = None,
                     "FROM chunks_fts f "
                     "JOIN chunks c ON c.id=f.rowid "
                     "JOIN documents d ON d.id=c.doc_id "
-                    "WHERE chunks_fts MATCH ? "
-                    "AND (? IS NULL OR d.collection_id=?) "
-                    "ORDER BY s LIMIT ?",
-                    (q, collection_id, collection_id, limit)).fetchall()
+                    "WHERE chunks_fts MATCH ?%s "
+                    "ORDER BY s LIMIT ?" % frag,
+                    (q, *sargs, limit)).fetchall()
             vals = [-float(r["s"]) for r in rows]  # bm25 negative: smaller is better
             if vals:
                 lo, hi = min(vals), max(vals)
@@ -645,7 +705,7 @@ def fts_scores(query: str, collection_id: int | None = None,
                          query, exc_info=True)
         # Trigram query valid but no hits (e.g. two-char term inside a
         # longer token): fall back to substring matching as well.
-        return _like_scores(query, collection_id, limit)
+        return _like_scores(query, collection_id, limit, collection_ids)
     return {}
 
 

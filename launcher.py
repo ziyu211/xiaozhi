@@ -297,7 +297,11 @@ def services() -> list[dict]:
             "required": True,
             "cmd": [str(BIN), "-m", str(emb_model), "--embeddings",
                     "--host", "127.0.0.1", "--port", str(EMB_PORT),
-                    "-c", "4096", "-b", "2048", "-ub", "2048", "--no-webui"],
+                    # embeddinggemma-300M was trained with n_ctx_train=2048.
+                    # Passing 4096 made llama.cpp clamp n_ctx_slot to 2048 and
+                    # log a "possible training context overflow" warning on
+                    # every start; 2048 is exactly what it used anyway.
+                    "-c", "2048", "-b", "2048", "-ub", "2048", "--no-webui"],
             "env": base_env,
         },
         {

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 # Keep in sync with Handler.server_version and the Web UI footer.
-APP_VERSION = "2.5.52"
+APP_VERSION = "2.5.53"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -122,6 +122,19 @@ FTS_CANDIDATES = int(os.environ.get("LLAMA_KB_FTS_CANDIDATES", "40"))
 # are unaffected. 0.18 beats the ~0.02 cosine gap between an English chunk and
 # the correct Chinese statute chunk without promoting unrelated Chinese text.
 LANG_BOOST = float(os.environ.get("LLAMA_KB_LANG_BOOST", "0.18"))
+
+# --- LLM query rewrite (P3, borrowed from hermes-agent) -------------------
+# The generation model rewrites long/convoluted questions into a compact
+# search string. The rewrite is an ADDITIONAL vector channel only (the FTS
+# channel keeps the original query), is skipped for short queries, and fails
+# silent on timeout/garbage — so it can raise recall but never remove hits.
+# Set LLAMA_KB_QUERY_REWRITE=0 to disable (e.g. to shave latency on the 4B
+# CPU model).
+QUERY_REWRITE_ENABLED = (os.environ.get("LLAMA_KB_QUERY_REWRITE", "1")
+                         .strip().lower() not in ("0", "false", "no", "off"))
+# Dedicated, much shorter than GEN_TIMEOUT: a stalled rewrite must not slow
+# a search. 10 s covers the 0.6B model easily (~1-2 s) and bounds the 4B.
+QUERY_REWRITE_TIMEOUT = int(os.environ.get("LLAMA_KB_REWRITE_TIMEOUT", "10"))
 
 # --- Long-term memory -----------------------------------------------------
 # Turned on by default so the assistant gets smarter with use. Extraction is

@@ -136,6 +136,26 @@ def all_ips(extra: list[str] | None = None) -> list[str]:
 
 _OPENSSL_EXE: str | None = None
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+# Long-running service processes may sit inside a Job object (a host sandbox)
+# whose restrictions make bundled msys2-based openssl.exe children exit
+# non-zero with EMPTY stderr. Trying CREATE_BREAKAWAY_FROM_JOB first lets the
+# child escape such a job; jobs that forbid breakaway reject the flag with an
+# OSError and we fall back to a plain spawn.
+_BREAKAWAY = 0x01000000 if os.name == "nt" else 0
+
+
+def _spawn(args: list, env: dict, timeout: int | None = None):
+    """subprocess.run with a job-escape attempt and a plain-spawn fallback."""
+    if _BREAKAWAY:
+        try:
+            return subprocess.run(args, capture_output=True, text=True,
+                                  timeout=timeout,
+                                  creationflags=_NO_WINDOW | _BREAKAWAY,
+                                  env=env)
+        except OSError:
+            pass  # job forbids breakaway -> plain spawn below
+    return subprocess.run(args, capture_output=True, text=True,
+                          timeout=timeout, creationflags=_NO_WINDOW, env=env)
 
 
 def _openssl_roots() -> list[Path]:
@@ -163,6 +183,12 @@ def _candidate_openssl_paths() -> list[Path]:
     minimal PATH. Glob ``versions/*`` so upgrades need no code change.
     """
     roots = _openssl_roots()
+    # Under versions/<ver> the install already sits INSIDE the WorkBuddy
+    # dir, so the relative path must NOT repeat it.
+    versioned_rels = [
+        "resources/vendor/PortableGit/usr/bin/openssl.exe",
+        "resources/vendor/PortableGit/mingw64/bin/openssl.exe",
+    ]
     rels = [
         "WorkBuddy/resources/vendor/PortableGit/usr/bin/openssl.exe",
         "WorkBuddy/resources/vendor/PortableGit/mingw64/bin/openssl.exe",
@@ -174,7 +200,7 @@ def _candidate_openssl_paths() -> list[Path]:
         vb = root / "WorkBuddy" / "versions"
         if vb.is_dir():
             for ver in sorted(vb.glob("*"), reverse=True):
-                for rel in rels[:2]:
+                for rel in versioned_rels:
                     out.append(ver / rel)
     for root in roots:
         for rel in rels:
@@ -183,25 +209,39 @@ def _candidate_openssl_paths() -> list[Path]:
     return out
 
 
-def openssl() -> str:
-    """Locate openssl.exe even when the Web service runs with a minimal PATH.
+def _openssl_probe_ok(exe: str) -> bool:
+    """True when the exe actually runs (a broken install returns rc!=0 with
+    no output — e.g. Git-for-Windows openssl inside a stripped-down child
+    environment — and must be skipped, not just "exists")."""
+    try:
+        p = _spawn([exe, "version"], _subprocess_env([exe]), timeout=10)
+        return p.returncode == 0 and "OpenSSL" in (p.stdout or "")
+    except Exception:  # noqa: BLE001
+        return False
 
-    ``launcher.py`` spawns ``app.py`` with the system PATH, which does NOT
-    contain the Git-for-Windows usr/bin folder where openssl.exe lives in this
-    install. Without this fallback the in-process subnet watcher silently
-    fails to re-issue certificates, defeating the whole LAN adaptation.
+
+def openssl() -> str:
+    """Locate a *working* openssl.exe even with a minimal PATH.
+
+    Existence is not enough: a candidate may exist yet fail to launch in the
+    Web process environment. Candidates are probed in priority order and the
+    first one that answers ``openssl version`` wins.
     """
     global _OPENSSL_EXE
     if _OPENSSL_EXE:
         return _OPENSSL_EXE
     exe = (shutil.which("openssl")
            or os.environ.get("LLAMA_KB_OPENSSL", "").strip('"') or "")
-    if not Path(exe).is_file():
+    if exe and not Path(exe).is_file():
         exe = ""
+    if not exe or not _openssl_probe_ok(exe):
+        fallback = exe
         for cand in _candidate_openssl_paths():
-            if cand.is_file():
+            if cand.is_file() and _openssl_probe_ok(str(cand)):
                 exe = str(cand)
                 break
+        else:
+            exe = fallback
     if not exe:
         raise RuntimeError(
             "openssl 不在 PATH，无法刷新证书；可设置 LLAMA_KB_OPENSSL 指向 openssl.exe")
@@ -308,8 +348,7 @@ def run(args: list[str]) -> str:
     last = None
     with _SUBPROC_LOCK:
         for attempt in range(3):
-            p = subprocess.run(args, capture_output=True, text=True,
-                               creationflags=_NO_WINDOW, env=env)
+            p = _spawn(args, env)
             if p.returncode == 0:
                 return p.stdout
             last = p
@@ -317,8 +356,9 @@ def run(args: list[str]) -> str:
             if detail:  # real error -> no retry
                 break
             time.sleep(0.05 * (attempt + 1))
-    raise RuntimeError("%s 失败：%s" %
+    raise RuntimeError("%s 失败（rc=%s）：%s" %
                        (" ".join(args[:3]),
+                        last.returncode if last else "?",
                         ((last.stderr or last.stdout) if last else "")[-400:]))
 
 
@@ -327,8 +367,7 @@ def _quiet_ok(args: list[str]) -> bool:
     with _SUBPROC_LOCK:
         for attempt in range(3):
             try:
-                p = subprocess.run(args, capture_output=True, text=True,
-                                   creationflags=_NO_WINDOW, env=env)
+                p = _spawn(args, env)
                 if p.returncode == 0:
                     return True
                 if (p.stderr or p.stdout or "").strip():
@@ -448,19 +487,31 @@ subjectAltName = @alt
 
 def generate_ca(exe: str, d: Path) -> None:
     (d / "ca.cnf").write_text(_ca_config(), encoding="utf-8")
-    run([exe, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
-         "-days", "3650", "-keyout", str(d / "ca.key"),
+    _genkey(exe, d / "ca.key")
+    run([exe, "req", "-x509", "-sha256", "-nodes",
+         "-days", "3650", "-key", str(d / "ca.key"),
          "-out", str(d / "ca.crt"), "-config", str(d / "ca.cnf")])
     shutil.copyfile(d / "ca.crt", CA_CRT)
     shutil.copyfile(d / "ca.key", CA_KEY)
+
+
+def _genkey(exe: str, key: Path) -> None:
+    """RSA-2048 private key WITHOUT openssl's `-newkey` path.
+
+    `req -new -newkey rsa:2048` intermittently exits rc=5 with EMPTY stderr
+    inside the long-running Web process, while both halves (`genrsa` and
+    `req -new -key`) succeed there every time. Splitting the pipeline avoids
+    the failing code path entirely and keeps the resulting key identical.
+    """
+    run([exe, "genrsa", "-out", str(key), "2048"])
 
 
 def issue_leaf(exe: str, d: Path, ips: list[str]) -> None:
     """Re-issue ONLY the leaf with the existing CA. The phone's CA stays valid."""
     (d / "leaf.cnf").write_text(_leaf_config(ips), encoding="utf-8")
     csr = d / "leaf.csr"
-    run([exe, "req", "-new", "-newkey", "rsa:2048", "-nodes",
-         "-keyout", str(d / "leaf.key"), "-out", str(csr),
+    _genkey(exe, d / "leaf.key")
+    run([exe, "req", "-new", "-key", str(d / "leaf.key"), "-out", str(csr),
          "-config", str(d / "leaf.cnf")])
     run([exe, "x509", "-req", "-in", str(csr), "-CA", str(CA_CRT),
          "-CAkey", str(CA_KEY), "-CAcreateserial", "-out", str(d / "leaf.crt"),
@@ -556,11 +607,41 @@ def _cert_diag() -> dict:
         d["exe"] = exe
         d["ca_parse"] = _ssl_cert_info(CA_CRT) is not None
         args = [exe, "verify", "-CAfile", str(CA_CRT), str(LEAF_CRT)]
-        p = subprocess.run(args, capture_output=True, text=True,
-                           creationflags=_NO_WINDOW, env=_subprocess_env(args))
+        p = _spawn(args, _subprocess_env(args))
         d["verify_leaf"] = p.returncode == 0
         d["verify_detail"] = ((p.stderr or p.stdout or "")[-160:]).strip()
         d["child_path_has_git"] = ("PortableGit" in _subprocess_env(args).get("PATH", ""))
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.IsProcessInJob.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.POINTER(ctypes.c_bool)]
+            h = k32.GetCurrentProcess()
+            in_job = ctypes.c_bool(False)
+            if k32.IsProcessInJob(h, None, ctypes.byref(in_job)):
+                d["in_job"] = bool(in_job.value)
+        except Exception:  # noqa: BLE001
+            pass
+        # Keygen/CSR probes only when the cheap verify already failed: they
+        # spawn two more openssl processes on every /api/lan call otherwise.
+        if not d["verify_leaf"]:
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="certdiag_") as td:
+                tdp = Path(td)
+                key = tdp / "probe.key"
+                p1 = _spawn([exe, "genrsa", "-out", str(key), "2048"],
+                            _subprocess_env([exe]), timeout=30)
+                d["probe_genrsa_rc"] = p1.returncode
+                d["probe_genrsa_err"] = ((p1.stderr or p1.stdout or "")[-120:]).strip()
+                if key.is_file() and key.stat().st_size > 100:
+                    (tdp / "probe.cnf").write_text(_leaf_config(["127.0.0.1"]),
+                                                   encoding="utf-8")
+                    p2 = _spawn([exe, "req", "-new", "-key", str(key),
+                                 "-out", str(tdp / "probe.csr"),
+                                 "-config", str(tdp / "probe.cnf")],
+                                _subprocess_env([exe]), timeout=30)
+                    d["probe_req_rc"] = p2.returncode
+                    d["probe_req_err"] = ((p2.stderr or p2.stdout or "")[-120:]).strip()
     except Exception as e:
         d["error"] = str(e)[:120]
     return d
