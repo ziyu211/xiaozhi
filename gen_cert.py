@@ -1,0 +1,396 @@
+"""Refresh the self-signed LAN TLS material used for phone / HTTPS access.
+
+Files under ``certs/``:
+
+* ``llama_kb_ca.crt`` / ``.key``  - local CA root. The phone installs THIS one
+  via ``GET /cert`` and trusts it as a CA. It is created ONCE and kept stable
+  for 10 years; changing Wi-Fi never replaces it, so the phone never has to
+  re-install a certificate.
+* ``llama_kb.crt`` / ``.key``     - server leaf signed by that CA, with all
+  current + previously seen LAN IPv4 addresses in subjectAltName. Re-issued
+  automatically when the machine joins a new network.
+* ``lan_ips.json``                - history of LAN IPs ever seen (max 32), so
+  moving back and forth between two Wi-Fi networks does not even need a
+  re-issue.
+
+Why IP SANs at all?  ``0.0.0.0`` is a *bind* address, not an address a browser
+can connect to, and X.509 has no wildcard for IP addresses (only for DNS
+names). TLS validates the host in the URL against an exact IP/DNS SAN entry,
+so "one certificate for every possible IP" is impossible. The practical
+answer is a stable trust root + a cheap, automatic leaf re-issue.
+
+Idempotent: re-running on every start (and from the running server's watcher)
+does nothing when the leaf is valid and already covers the IP set.
+
+Usage:  python gen_cert.py [--force] [--force-ca] [--ip 192.168.x.x]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CERTS = ROOT / "certs"
+CA_CRT = CERTS / "llama_kb_ca.crt"
+CA_KEY = CERTS / "llama_kb_ca.key"
+LEAF_CRT = CERTS / "llama_kb.crt"
+LEAF_KEY = CERTS / "llama_kb.key"
+HISTORY = CERTS / "lan_ips.json"
+CHECK_DAYS = 30
+CA_CHECK_DAYS = 365
+MAX_HISTORY = 32
+_LOCK = threading.Lock()
+
+# RFC 1035-ish check; used only to validate --ip / env extras.
+_IP_RE = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
+
+
+def _valid_ip(ip: str) -> bool:
+    m = _IP_RE.match(ip or "")
+    return bool(m) and all(int(x) <= 255 for x in m.groups())
+
+
+def local_ips(extra: list[str] | None = None) -> list[str]:
+    """All plausible LAN IPv4 addresses of this machine, primary first.
+
+    ``LLAMA_KB_EXTRA_IPS`` (comma separated) and ``extra`` let an operator add
+    a subnet the auto-detection cannot see (e.g. a USB-tethered phone network).
+    """
+    found: list[str] = []
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("223.5.5.5", 80))  # UDP connect sends no packets
+        found.append(s.getsockname()[0])
+    except OSError:
+        pass
+    finally:
+        s.close()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None,
+                                       socket.AF_INET):
+            found.append(info[4][0])
+    except OSError:
+        pass
+    env = os.environ.get("LLAMA_KB_EXTRA_IPS", "")
+    found.extend(x.strip() for x in env.replace(";", ",").split(",") if x.strip())
+    found.extend(extra or [])
+    out: list[str] = []
+    for ip in found:
+        ip = (ip or "").strip()
+        if not ip or ip in out or not _valid_ip(ip):
+            continue
+        # Loopback / link-local / 0.0.0.0 are never useful as a phone URL.
+        if ip.startswith(("127.", "169.254.", "0.")):
+            continue
+        out.append(ip)
+    return out
+
+
+def _history() -> list[str]:
+    try:
+        d = json.loads(HISTORY.read_text(encoding="utf-8"))
+        return [x for x in d.get("ips", []) if isinstance(x, str) and _valid_ip(x)]
+    except Exception:
+        return []
+
+
+def _save_history(ips: list[str]) -> None:
+    try:
+        CERTS.mkdir(parents=True, exist_ok=True)
+        HISTORY.write_text(json.dumps({"ips": ips[:MAX_HISTORY]},
+                                      ensure_ascii=False, indent=2),
+                           encoding="utf-8")
+    except Exception:
+        pass
+
+
+def all_ips(extra: list[str] | None = None) -> list[str]:
+    """Current LAN IPs merged with history (newest first), capped."""
+    cur = local_ips(extra)
+    merged = list(cur)
+    for ip in _history():
+        if ip not in merged:
+            merged.append(ip)
+    merged = merged[:MAX_HISTORY]
+    if merged != _history():
+        _save_history(merged)
+    return merged
+
+
+_OPENSSL_EXE: str | None = None
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def openssl() -> str:
+    """Locate openssl.exe even when the Web service runs with a minimal PATH.
+
+    ``launcher.py`` spawns ``app.py`` with the system PATH, which does NOT
+    contain the Git-for-Windows usr/bin folder where openssl.exe lives in this
+    install. Without this fallback the in-process subnet watcher silently
+    fails to re-issue certificates, defeating the whole LAN adaptation.
+    """
+    global _OPENSSL_EXE
+    if _OPENSSL_EXE:
+        return _OPENSSL_EXE
+    exe = (shutil.which("openssl")
+           or os.environ.get("LLAMA_KB_OPENSSL", "").strip('"') or "")
+    if not Path(exe).is_file():
+        exe = ""
+        roots = [os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                 r"C:\Program Files", r"D:\Program Files", r"C:\tools"]
+        rels = ["WorkBuddy/resources/vendor/PortableGit/usr/bin/openssl.exe",
+                "Git/usr/bin/openssl.exe", "Git/mingw64/bin/openssl.exe",
+                "usr/bin/openssl.exe"]
+        for root in roots:
+            for rel in rels:
+                cand = Path(root) / rel
+                if cand.is_file():
+                    exe = str(cand)
+                    break
+            if exe:
+                break
+        if not exe and (CERTS / "openssl.exe").is_file():
+            exe = str(CERTS / "openssl.exe")
+    if not exe:
+        raise RuntimeError(
+            "openssl 不在 PATH，无法刷新证书；可设置 LLAMA_KB_OPENSSL 指向 openssl.exe")
+    _OPENSSL_EXE = exe
+    return exe
+
+
+def run(args: list[str]) -> str:
+    p = subprocess.run(args, capture_output=True, text=True,
+                       creationflags=_NO_WINDOW)
+    if p.returncode != 0:
+        raise RuntimeError("%s 失败：%s" %
+                           (" ".join(args[:3]), (p.stderr or p.stdout)[-400:]))
+    return p.stdout
+
+
+def _quiet_ok(args: list[str]) -> bool:
+    try:
+        return subprocess.run(args, capture_output=True, text=True,
+                              creationflags=_NO_WINDOW).returncode == 0
+    except OSError:
+        return False
+
+
+def leaf_sans() -> set[str]:
+    if not LEAF_CRT.is_file():
+        return set()
+    exe = openssl()
+    cmds = ([exe, "x509", "-in", str(LEAF_CRT), "-noout",
+             "-ext", "subjectAltName"],
+            [exe, "x509", "-in", str(LEAF_CRT), "-noout", "-text"])
+    for args in cmds:
+        try:
+            txt = run(args)
+        except Exception:
+            continue
+        got = set(re.findall(r"IP\s+Address:?\s*([0-9a-fA-F:.]+)", txt))
+        if got:
+            return got
+    return set()
+
+
+def valid_enough() -> bool:
+    if not all(p.is_file() for p in (LEAF_CRT, LEAF_KEY)):
+        return False
+    return _quiet_ok([openssl(), "x509", "-in", str(LEAF_CRT),
+                      "-checkend", str(CHECK_DAYS * 86400), "-noout"])
+
+
+def ca_usable() -> bool:
+    """CA files exist, are far from expiry, key matches, and it signs the leaf."""
+    if not all(p.is_file() for p in (CA_CRT, CA_KEY)):
+        return False
+    if not _quiet_ok([openssl(), "x509", "-in", str(CA_CRT),
+                      "-checkend", str(CA_CHECK_DAYS * 86400), "-noout"]):
+        return False
+    try:
+        pub_crt = re.sub(r"\s+", "", run(
+            [openssl(), "x509", "-in", str(CA_CRT), "-noout", "-pubkey"]))
+        pub_key = re.sub(r"\s+", "", run(
+            [openssl(), "pkey", "-in", str(CA_KEY), "-pubout"]))
+        if pub_crt != pub_key:
+            return False
+    except Exception:
+        return False
+    if LEAF_CRT.is_file():
+        return _quiet_ok([openssl(), "verify", "-CAfile", str(CA_CRT),
+                          str(LEAF_CRT)])
+    return True
+
+
+def _ca_config() -> str:
+    return """[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = v3_ca
+
+[dn]
+CN = Llama KB Local CA
+
+[v3_ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+"""
+
+
+def _leaf_config(ips: list[str]) -> str:
+    alt = ["DNS.1 = localhost", "DNS.2 = llamakb.local", "IP.1 = 127.0.0.1"]
+    for i, ip in enumerate(ips, start=2):
+        alt.append("IP.%d = %s" % (i, ip))
+    return """[req]
+distinguished_name = dn
+prompt = no
+req_extensions = v3_leaf
+
+[dn]
+CN = %s
+
+[v3_leaf]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @alt
+
+[alt]
+%s
+""" % (ips[0] if ips else "127.0.0.1", "\n".join(alt))
+
+
+def generate_ca(exe: str, d: Path) -> None:
+    (d / "ca.cnf").write_text(_ca_config(), encoding="utf-8")
+    run([exe, "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes",
+         "-days", "3650", "-keyout", str(d / "ca.key"),
+         "-out", str(d / "ca.crt"), "-config", str(d / "ca.cnf")])
+    shutil.copyfile(d / "ca.crt", CA_CRT)
+    shutil.copyfile(d / "ca.key", CA_KEY)
+
+
+def issue_leaf(exe: str, d: Path, ips: list[str]) -> None:
+    """Re-issue ONLY the leaf with the existing CA. The phone's CA stays valid."""
+    (d / "leaf.cnf").write_text(_leaf_config(ips), encoding="utf-8")
+    csr = d / "leaf.csr"
+    run([exe, "req", "-new", "-newkey", "rsa:2048", "-nodes",
+         "-keyout", str(d / "leaf.key"), "-out", str(csr),
+         "-config", str(d / "leaf.cnf")])
+    run([exe, "x509", "-req", "-in", str(csr), "-CA", str(CA_CRT),
+         "-CAkey", str(CA_KEY), "-CAcreateserial", "-out", str(d / "leaf.crt"),
+         "-days", "365", "-sha256", "-extfile", str(d / "leaf.cnf"),
+         "-extensions", "v3_leaf"])
+    run([exe, "verify", "-CAfile", str(CA_CRT), str(d / "leaf.crt")])
+    shutil.copyfile(d / "leaf.crt", LEAF_CRT)
+    shutil.copyfile(d / "leaf.key", LEAF_KEY)
+
+
+def ca_fingerprint() -> str:
+    try:
+        return hashlib.sha256(CA_CRT.read_bytes()).hexdigest()[:16]
+    except Exception:
+        return ""
+
+
+def refresh(force: bool = False, force_ca: bool = False,
+            extra_ips: list[str] | None = None) -> dict:
+    """Ensure the CA is stable and the leaf covers all known LAN IPs.
+
+    Returns a dict describing what changed; ``ca_renewed=True`` is the ONLY
+    condition that requires the phone to re-install ``/cert``.
+    """
+    with _LOCK:
+        CERTS.mkdir(parents=True, exist_ok=True)
+        exe = openssl()
+        ips = all_ips(extra_ips)
+        res = {"changed": False, "ca_renewed": False, "leaf_reissued": False,
+               "ips": ips, "sans": [], "ca_fingerprint": ca_fingerprint(),
+               "reason": ""}
+        need_ca = force_ca or not ca_usable()
+        if need_ca:
+            with tempfile.TemporaryDirectory() as td:
+                generate_ca(exe, Path(td))
+            res["ca_renewed"] = True
+            res["ca_fingerprint"] = ca_fingerprint()
+            force = True  # a new CA must also sign a new leaf
+
+        sans = leaf_sans()
+        leaf_ok = (valid_enough() and set(ips).issubset(sans)
+                   and _quiet_ok([exe, "verify", "-CAfile", str(CA_CRT),
+                                  str(LEAF_CRT)]))
+        if force or not leaf_ok:
+            with tempfile.TemporaryDirectory() as td:
+                issue_leaf(exe, Path(td), ips)
+            res["leaf_reissued"] = True
+            res["reason"] = ("强制重签" if force and leaf_ok else
+                             "内网 IP 变化或证书缺失/将过期" if valid_enough()
+                             else "证书缺失或即将过期")
+        res["changed"] = res["ca_renewed"] or res["leaf_reissued"]
+        res["sans"] = sorted(leaf_sans())
+        return res
+
+
+def status() -> dict:
+    """Read-only snapshot for GET /api/lan (never touches files)."""
+    ips = local_ips()
+    try:
+        sans = sorted(leaf_sans())
+    except Exception:
+        sans = []
+    return {"host": os.environ.get("LLAMA_KB_HOST", ""),
+            "current_ips": ips,
+            "history_ips": _history()[:MAX_HISTORY],
+            "cert_sans": sans,
+            "covered": set(ips).issubset(set(sans)),
+            "ca_file": CA_CRT.name if CA_CRT.is_file() else None,
+            "ca_fingerprint": ca_fingerprint(),
+            "ca_usable": ca_usable(),
+            "leaf_valid": valid_enough(),
+            "ca_cert_bytes": CA_CRT.stat().st_size if CA_CRT.is_file() else 0}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--force", action="store_true",
+                    help="re-issue the leaf only (CA stays valid on phones)")
+    ap.add_argument("--force-ca", action="store_true",
+                    help="ALSO replace the CA root: every phone must reinstall /cert")
+    ap.add_argument("--ip", action="append", default=[],
+                    help="extra IP to include in SAN (repeatable)")
+    a = ap.parse_args()
+    try:
+        r = refresh(force=a.force, force_ca=a.force_ca, extra_ips=a.ip)
+        if not r["changed"]:
+            print("[cert] 证书有效，SAN 已覆盖 %d 个内网 IP（%s）；CA 未变动，手机无需重装" %
+                  (len(r["ips"]), ", ".join(r["ips"][:3]) or "仅本机"))
+        else:
+            if r["ca_renewed"]:
+                print("[cert] 已生成新的 CA 根（指纹 %s）" % r["ca_fingerprint"])
+                print("[cert] ⚠ 手机必须重新访问 /cert 安装并删除旧 CA，否则 HTTPS 不受信任")
+            else:
+                print("[cert] CA 根保持不变（指纹 %s），手机无需重装证书" %
+                      r["ca_fingerprint"])
+            print("[cert] 服务器证书已重签，SAN IP：%s" %
+                  ", ".join(x for x in r["sans"] if x != "127.0.0.1"))
+            print("[cert] 原因：%s" % r["reason"])
+        return 0
+    except Exception as e:  # noqa: BLE001 - must never block the launcher
+        print("[cert][警告] 证书刷新失败（不影响启动）：%s" % e,
+              file=sys.stderr)
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

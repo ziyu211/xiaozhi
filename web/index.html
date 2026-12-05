@@ -1,0 +1,3039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小智 · 本地知识库</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+:root{
+  --bg:#fff; --side:#f8faf9; --line:#e5ebe7; --line-soft:#f0f3f1;
+  --text:#1c2521; --muted:#8b948f; --muted2:#5e6b64;
+  --hover:#eff4f0; --active:#e7f2ec; --chip:#f3f7f4;
+  --accent:#2f7a62; --accent-2:#24614e; --accent-soft:#e9f4ef;
+  --accent-ring:rgba(47,122,98,.13);
+  --ok:#2f7a62; --ok-bg:#e9f4ef; --warn:#c2563c; --warn-bg:#fcede9;
+  --dark:#25332d;
+  --shadow-sm:0 1px 3px rgba(24,45,36,.04),0 6px 18px rgba(24,45,36,.035);
+  --shadow-md:0 10px 34px rgba(24,45,36,.11);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:13px/1.55 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font-family:inherit}
+button{color:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+svg{display:block;flex:none}
+kbd{font:11px/1.4 inherit;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;
+  padding:0 4px;background:#fafafa;color:var(--muted2)}
+
+/* ---------- shell ---------- */
+.app{display:flex;height:100vh;width:100%}
+.sidebar{width:212px;flex:none;background:var(--side);border-right:1px solid var(--line-soft);
+  display:flex;flex-direction:column;padding:13px 10px 10px;transition:width .18s ease,padding .18s ease;overflow:hidden}
+.app.side-collapsed .sidebar{width:0;padding-left:0;padding-right:0;border-right:0}
+.brand{display:flex;align-items:center;justify-content:space-between;padding:3px 8px 16px;
+  font-size:15px;font-weight:700;letter-spacing:-.01em;white-space:nowrap}
+.icon-btn{border:0;background:transparent;color:var(--muted2);width:26px;height:26px;
+  border-radius:6px;display:flex;align-items:center;justify-content:center}
+.icon-btn:hover{background:var(--hover);color:var(--text)}
+.nav{display:flex;flex-direction:column;gap:1px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:7px;
+  color:#3d3d3b;font-size:13px;white-space:nowrap;border:0;background:transparent;width:100%;text-align:left}
+.nav-item:hover{background:var(--hover)}
+.nav-item.active{background:var(--active);color:var(--text);font-weight:550}
+.nav-item svg{width:15px;height:15px;opacity:.72}
+.nav-item .badge{margin-left:auto;font-size:10px;color:var(--muted);background:#fff;
+  border:1px solid var(--line);border-radius:9px;padding:0 5px;line-height:16px}
+.group{font-size:11px;color:#9d9d99;padding:19px 9px 6px;letter-spacing:.01em;white-space:nowrap;
+  display:flex;align-items:center;gap:6px}
+.group .dot{width:5px;height:5px;border-radius:50%;background:#c9c9c5}
+.group .tail{margin-left:auto;max-width:96px;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+.conv-list{flex:1;overflow-y:auto;min-height:40px;scrollbar-width:thin}
+.conv{display:flex;align-items:center;gap:4px;border-radius:7px;padding:6px 8px;color:#4a4a47;
+  font-size:13px;cursor:pointer;white-space:nowrap}
+.conv:hover{background:var(--hover)}
+.conv.active{background:var(--active);color:var(--text)}
+.conv span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.conv .del{opacity:0;width:20px;height:20px;border:0;background:transparent;color:var(--muted);
+  border-radius:4px;display:flex;align-items:center;justify-content:center}
+.conv:hover .del{opacity:1}
+.conv .del:hover{color:var(--warn);background:#fff}
+.conv-empty{color:var(--muted);font-size:12px;padding:6px 9px}
+.side-foot{border-top:1px solid var(--line-soft);padding:10px 8px 2px;color:var(--muted);
+  font-size:11px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dot-ok{width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.dot-off{background:var(--warn)}
+
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.topbar{height:46px;flex:none;display:flex;align-items:center;gap:8px;padding:0 18px}
+.topbar .crumb{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .sp{flex:1}
+.expand-btn{display:none}
+.app.side-collapsed .expand-btn{display:flex}
+.kb-select{display:flex;align-items:center;gap:7px;border:1px solid var(--line);background:#fff;
+  border-radius:16px;padding:4px 10px;font-size:11.5px;color:var(--muted2);max-width:230px}
+.kb-select:hover{background:#fafaf9;border-color:#d8d8d4}
+.kb-select .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}
+.kb-menu{position:absolute;top:44px;right:60px;width:264px;background:#fff;border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.11);padding:8px;z-index:60;display:none}
+.kb-menu.open{display:block}
+.kb-menu .mi{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;
+  font-size:12.5px;background:transparent;border:0;width:100%;text-align:left}
+.kb-menu .mi:hover{background:var(--hover)}
+.kb-menu .mi.cur{font-weight:600}
+.kb-menu .mi .tail{margin-left:auto;color:var(--muted);font-size:11px}
+.kb-menu .sep{height:1px;background:var(--line-soft);margin:6px 4px}
+
+/* ---------- views ---------- */
+.view{display:none;flex:1;min-height:0;flex-direction:column}
+.view.active{display:flex}
+.scroll{flex:1;min-height:0;overflow-y:auto;padding:26px 32px 44px;scrollbar-width:thin}
+.wrap{max-width:900px;margin:0 auto;width:100%}
+.page-head{margin-bottom:20px}
+.page-head h2{font-size:20px;font-weight:650;margin:0 0 5px;letter-spacing:-.01em}
+.page-head p{color:var(--muted2);margin:0;font-size:13px}
+
+/* ---------- chat (mirrors llama.cpp WebUI) ---------- */
+#view-chat{justify-content:flex-start}
+#view-chat.centered{justify-content:center;padding-bottom:70px}
+.chat-stage{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;
+  align-items:center;overflow-y:auto;padding:10px 24px 0;scrollbar-width:thin}
+#view-chat.centered .chat-stage{flex:0 0 auto}
+.empty{text-align:center;margin-bottom:26px}
+.empty h1{font-size:25px;font-weight:700;margin:0 0 8px;letter-spacing:-.02em}
+.empty p{color:var(--muted2);font-size:14px;margin:0}
+.thread{display:none;width:100%;max-width:760px;margin:0 auto;padding:8px 0 20px}
+#view-chat:not(.centered) .chat-stage{justify-content:flex-start;align-items:stretch}
+#view-chat:not(.centered) .thread{display:block}
+#view-chat:not(.centered) .empty{display:none}
+.msg{margin:0 0 18px}
+.msg.user{display:flex;justify-content:flex-end}
+.msg.user .bubble{background:#f4f4f2;border-radius:18px;padding:9px 15px;max-width:74%;white-space:pre-wrap}
+.msg.ai .bubble{white-space:pre-wrap;line-height:1.75;padding-left:2px}
+.msg .meta{color:var(--muted);font-size:11px;margin-bottom:6px}
+.refs{margin-top:12px;border-top:1px solid var(--line-soft);padding-top:10px}
+.ref-toggle{border:0;background:transparent;color:var(--muted2);font-size:12px;padding:2px 0;
+  display:flex;align-items:center;gap:6px}
+.ref-toggle:hover{color:var(--text)}
+.ref-list{margin-top:8px;display:none}
+.ref-list.open{display:block}
+.ref{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-bottom:7px;background:#fcfcfb}
+.ref .src{color:var(--muted);font-size:11px;margin-bottom:5px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ref .src .ctx-btn{margin-left:auto;border:0;background:transparent;color:var(--muted2);
+  font-size:11px;text-decoration:underline;text-underline-offset:2px;padding:0}
+.ref .src .ctx-btn:hover{color:var(--text)}
+.ref .txt{font-size:12px;color:#3d3d3b;white-space:pre-wrap;max-height:120px;overflow:auto}
+.typing{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:8px}
+.spin{width:12px;height:12px;border:2px solid var(--line);border-top-color:#888;border-radius:50%;
+  animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.composer-wrap{flex:none;display:flex;flex-direction:column;align-items:center;padding:6px 24px 22px}
+#view-chat.centered .composer-wrap{padding-bottom:0}
+.kb-strip{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px;margin-bottom:9px;
+  border:1px solid var(--line-soft);background:#fcfcfb;border-radius:14px;padding:3px 11px}
+.kb-strip b{font-weight:550;color:var(--muted2)}
+.kb-strip button{border:0;background:transparent;color:var(--muted2);font-size:11px;
+  text-decoration:underline;text-underline-offset:2px;padding:0}
+.composer{width:760px;max-width:100%;background:#fff;border:1px solid #e8e8e6;border-radius:24px;
+  box-shadow:0 1px 4px rgba(0,0,0,.045);padding:13px 12px 9px}
+.composer.drag{border-color:#b9b9b5;background:#fafaf9}
+.composer textarea{width:100%;border:0;outline:0;resize:none;background:transparent;color:var(--text);
+  font-family:inherit;font-size:14px;line-height:1.5;padding:0 6px;min-height:26px;
+  max-height:150px;overflow-y:auto}
+.composer textarea::placeholder{color:#a2a29e}
+.composer-actions{display:flex;align-items:center;gap:8px;margin-top:9px}
+.round{width:30px;height:30px;border-radius:50%;border:1px solid #e6e6e3;background:#fff;
+  display:flex;align-items:center;justify-content:center;color:#5a5a57;flex:none}
+.round:hover{background:#f6f6f5}
+.round.send{background:var(--dark);border-color:var(--dark);color:#fff}
+.round.send:hover{background:#222}
+.composer-actions .sp{flex:1}
+.model-chip{display:flex;align-items:center;gap:6px;border:1px solid #eaeae7;border-radius:14px;
+  background:var(--chip);padding:4px 9px;font-size:11px;color:#5b5b57;max-width:230px}
+.model-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-chip:hover{background:#efefed}
+.tip{color:#a0a09c;font-size:11px;margin-top:10px;text-align:center}
+
+/* ---------- shared ui ---------- */
+.card{border:1px solid var(--line);border-radius:12px;background:#fff;padding:18px 20px;margin-bottom:16px}
+.card h3{font-size:14px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+.card h3 .right{margin-left:auto}
+textarea.inp,input.inp,select.inp{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;
+  font-family:inherit;font-size:13px;line-height:1.6;background:#fff;color:var(--text);
+  resize:vertical;outline:0}
+textarea.inp:focus,input.inp:focus,select.inp:focus{border-color:#b5b5b0}
+.inp.sm{width:auto;padding:6px 9px;font-size:12px}
+.btn{border:1px solid var(--dark);background:var(--dark);color:#fff;border-radius:8px;
+  padding:8px 15px;font-size:12.5px;font-weight:500}
+.btn:hover{background:#222}
+.btn.ghost{background:#fff;color:#3d3d3b;border-color:var(--line);font-weight:400}
+.btn.ghost:hover{background:#f7f7f6}
+.mini{border:1px solid var(--line);background:#fff;color:var(--muted2);border-radius:6px;
+  padding:3px 9px;font-size:11.5px}
+.mini:hover{border-color:#b5b5b0;color:var(--text)}
+.mini.danger:hover{color:var(--warn);border-color:#e8c4bc}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--muted);font-size:11.5px}
+.note{color:var(--muted2);font-size:12px;margin-top:10px}
+.empty-box{color:var(--muted);text-align:center;padding:26px;font-size:12.5px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+th{color:var(--muted);font-weight:500;background:#fcfcfb;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.path{color:var(--muted);font-size:11.5px;word-break:break-all;max-width:260px}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:5px;background:#f2f2f0;
+  color:#55554f;margin:1px 3px 1px 0}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.hit{border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin:8px 0;background:#fcfcfb}
+.hit .src{color:var(--muted);font-size:11px;margin-bottom:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.hit .src .ctx-btn{margin-left:auto;border:0;background:transparent;color:var(--muted2);
+  font-size:11px;text-decoration:underline;text-underline-offset:2px;padding:0}
+.hit .txt{font-size:12.5px;white-space:pre-wrap;max-height:180px;overflow:auto;line-height:1.65}
+.log{background:#1e1e1c;color:#d8d8d4;border-radius:8px;padding:11px 13px;
+  font:11.5px/1.7 Consolas,"Cascadia Mono",monospace;max-height:150px;overflow:auto;
+  margin-top:10px;white-space:pre-wrap}
+.kv{display:grid;grid-template-columns:210px 1fr;gap:4px 16px;font-size:11.5px}
+.kv .k{color:var(--muted);word-break:break-all}
+.kv .v{word-break:break-all}
+.svc{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line-soft)}
+.svc:last-child{border-bottom:0}
+.svc .nm{font-weight:550;font-size:13px}
+.svc .ds{color:var(--muted);font-size:11.5px}
+.svc .st{margin-left:auto;font-size:11px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ep{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line-soft);font-size:12px}
+.ep:last-child{border-bottom:0}
+.ep .m{font:11px Consolas,monospace;color:var(--ok);width:52px;flex:none}
+.ep .p{font:11.5px Consolas,monospace;color:#333;word-break:break-all}
+.ep .d{color:var(--muted);margin-left:auto;text-align:right;font-size:11.5px}
+.copy{border:0;background:transparent;color:var(--muted);padding:2px;border-radius:4px}
+.copy:hover{color:var(--text);background:var(--hover)}
+.status-row{display:flex;align-items:center;gap:9px;padding:7px 0;font-size:12px;border-bottom:1px solid var(--line-soft)}
+.status-row:last-child{border-bottom:0}
+.status-row .lb{color:var(--muted2);flex:1;white-space:nowrap}
+.status-row .vl{font-weight:500;white-space:nowrap}
+
+/* ---------- knowledge bases ---------- */
+.flow{display:flex;align-items:center;gap:0;overflow-x:auto;padding:0 0 18px;scrollbar-width:thin}
+.flow-step{display:flex;align-items:center;gap:7px;white-space:nowrap;border:0;background:transparent;
+  padding:4px 2px;font-size:11.5px;color:var(--muted)}
+.flow-step:hover{color:var(--text)}
+.flow-step .n{width:21px;height:21px;border-radius:50%;border:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;font-size:10.5px;background:#fff;flex:none}
+.flow-step.done{color:var(--ok)}
+.flow-step.done .n{background:var(--ok-bg);border-color:#bcdcc9;color:var(--ok)}
+.flow-step.todo .n{color:var(--muted)}
+.flow-line{width:24px;height:1px;background:var(--line);flex:none;margin:0 5px}
+.kb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(252px,1fr));gap:12px}
+.kb-card{border:1px solid var(--line);border-radius:12px;padding:15px 16px;background:#fff;display:flex;
+  flex-direction:column;gap:9px}
+.kb-card.active{border-color:#c3c3bf;box-shadow:0 1px 5px rgba(0,0,0,.045)}
+.kb-card .top{display:flex;align-items:center;gap:8px}
+.kb-card .nm{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kb-card .ds{color:var(--muted);font-size:11.5px;min-height:17px;line-height:1.5;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.kb-card .stats{display:flex;gap:12px;font-size:11.5px;color:var(--muted2);border-top:1px solid var(--line-soft);
+  padding-top:9px}
+.kb-card .stats b{font-weight:600;color:var(--text)}
+.kb-card .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.kb-card .foot{color:var(--muted);font-size:10.5px}
+
+/* ---------- 全局浮层：任务中心 / 使用引导 ---------- */
+.panel-pop{position:absolute;top:44px;right:16px;width:min(390px,calc(100vw - 32px));
+  background:#fff;border:1px solid var(--line);border-radius:13px;
+  box-shadow:0 14px 40px rgba(0,0,0,.13);z-index:60;display:none;overflow:hidden}
+.panel-pop.open{display:block}
+.panel-pop .ph{display:flex;align-items:center;gap:8px;padding:10px 14px;
+  border-bottom:1px solid var(--line-soft)}
+.panel-pop .ph h4{margin:0;font-size:12.5px;font-weight:600;flex:1;white-space:nowrap}
+.panel-pop .pb{padding:12px 14px;max-height:380px;overflow:auto}
+.panel-pop .pb.flow-pad{padding:14px 14px 6px}
+.panel-pop .flow{flex-wrap:wrap;gap:7px 8px;overflow:visible;padding-bottom:4px}
+.panel-pop .flow-line{display:none}
+.panel-pop .flow-step{border:1px solid var(--line-soft);border-radius:8px;padding:5px 9px}
+.panel-pop .flow-step:hover{border-color:#b6d5c5;background:var(--accent-soft)}
+.panel-pop .pf{border-top:1px solid var(--line-soft);padding:9px 14px;
+  color:var(--muted);font-size:11px;line-height:1.6}
+.top-btn{position:relative}
+.top-btn .tbadge{position:absolute;top:-3px;right:-5px;min-width:15px;height:15px;
+  border-radius:8px;background:var(--accent);color:#fff;font-size:9.5px;line-height:15px;
+  text-align:center;padding:0 3px;display:none}
+.top-btn .tbadge.show{display:block}
+
+/* ---------- jobs ---------- */
+.job{border:1px solid var(--line-soft);border-radius:9px;padding:9px 12px;margin-bottom:7px;cursor:pointer}
+.job:hover{background:#fcfcfb}
+.job .l1{display:flex;align-items:center;gap:9px;font-size:12px}
+.job .l1 .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.job .l1 .tm{color:var(--muted);font-size:10.5px}
+.job .l2{color:var(--muted);font-size:11px;margin-top:3px}
+.job .kind{font:10.5px Consolas,monospace;color:var(--muted2);background:#f4f4f2;
+  border-radius:4px;padding:1px 6px}
+.job .logs{display:none;margin-top:8px}
+.job.open .logs{display:block}
+
+/* ---------- overlays ---------- */
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(16px);
+  background:#222;color:#fff;font-size:12.5px;padding:9px 16px;border-radius:9px;
+  opacity:0;pointer-events:none;transition:.2s;z-index:110;max-width:70vw}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.popover{position:absolute;top:44px;right:16px;width:310px;background:#fff;border:1px solid var(--line);
+  border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.11);padding:15px 17px;z-index:50;display:none}
+.popover.open{display:block}
+.popover h4{font-size:12px;font-weight:600;margin:0 0 10px;color:var(--muted2)}
+.popover .foot{border-top:1px solid var(--line-soft);margin-top:11px;padding-top:10px;
+  color:var(--muted);font-size:11px;line-height:1.6}
+.modal-mask{position:fixed;inset:0;background:rgba(0,0,0,.28);display:none;
+  align-items:center;justify-content:center;z-index:100}
+.modal-mask.open{display:flex}
+.modal{background:#fff;border-radius:14px;width:min(680px,90vw);max-height:80vh;overflow:auto;
+  padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.18)}
+.modal h3{font-size:15px;margin:0 0 4px}
+.modal .sub{color:var(--muted);font-size:11.5px;margin-bottom:14px;word-break:break-all}
+
+/* ---------- auth: in-page login + account ---------- */
+.login-mask{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;
+  background:linear-gradient(160deg,#f1f3f0 0%,#e7ebe6 100%)}
+.login-mask.open{display:flex}
+
+/* ---------- v3 全页美化：登录页 / 表格 / 列表 / 空态 / 标签 ---------- */
+::selection{background:rgba(47,122,98,.18)}
+a{color:var(--accent-2)}
+
+/* 登录页：渐变底 + 光斑装饰 + 卡片入场 */
+.login-mask{background:
+  radial-gradient(720px 340px at 12% -6%,rgba(63,146,115,.14),transparent 60%),
+  radial-gradient(640px 380px at 96% 108%,rgba(47,122,98,.16),transparent 58%),
+  linear-gradient(160deg,#f3f6f3 0%,#e6ece7 100%)}
+.login-card{border-radius:20px;box-shadow:0 24px 70px rgba(24,45,36,.16),0 2px 8px rgba(24,45,36,.06);
+  animation:loginIn .32s ease both}
+@keyframes loginIn{from{opacity:0;transform:translateY(14px) scale(.985)}
+  to{opacity:1;transform:none}}
+.login-card .logo{background:linear-gradient(140deg,#3f9273,#24614e);
+  box-shadow:0 4px 12px rgba(47,122,98,.3);font-size:16px;border-radius:11px;width:38px;height:38px}
+.login-card h2{letter-spacing:-.01em}
+.login-card input{border-radius:10px;padding:10px 12px;transition:border-color .15s ease,box-shadow .15s ease}
+.login-card input:hover{border-color:#c2d8ca}
+.login-card input:focus{border-color:#4c9b7d;box-shadow:0 0 0 3.5px var(--accent-ring)}
+.login-card .btn{background:linear-gradient(140deg,#3f9273,#2c7159);border:0;border-radius:10px;
+  padding:10px 0;font-size:14px;letter-spacing:.14em;box-shadow:0 6px 18px rgba(47,122,98,.28);
+  transition:.16s ease}
+.login-card .btn:hover{background:linear-gradient(140deg,#348567,#24614e);
+  transform:translateY(-1px);box-shadow:0 9px 24px rgba(47,122,98,.32)}
+.login-card .btn:active{transform:none}
+.login-card label{font-weight:600;letter-spacing:.02em}
+.login-foot{line-height:1.7}
+
+/* 账号弹窗与用户管理 */
+#userMask .modal{border-radius:18px}
+.usr-row{border-radius:11px;padding:10px 13px;background:#fcfcfb;transition:.15s ease}
+.usr-row:hover{border-color:#cde2d6;background:#f8fbf9}
+.usr-row .nm{color:var(--text)}
+#userAdmin input,#userAdmin select{transition:border-color .15s ease,box-shadow .15s ease}
+#userAdmin input:focus,#userAdmin select:focus{border-color:#4c9b7d;outline:0;
+  box-shadow:0 0 0 3px var(--accent-ring)}
+
+/* 页面标题装饰 */
+.page-head{position:relative;padding-bottom:6px}
+.page-head::after{content:"";position:absolute;left:0;bottom:-4px;width:44px;height:3px;
+  border-radius:3px;background:linear-gradient(90deg,#3f9273,#9dc8b2)}
+.page-head h2{font-weight:700}
+.page-head p{margin-top:7px;line-height:1.65}
+.view .scroll{scroll-behavior:smooth}
+
+/* 卡片：顶部细渐变线 + 悬浮轻微上浮 */
+.card{position:relative;overflow:hidden}
+.card::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,rgba(63,146,115,.55),rgba(63,146,115,0) 55%);opacity:.65;
+  transition:opacity .18s ease}
+.card:hover::before{opacity:1}
+.card:hover{transform:translateY(-1px);
+  box-shadow:0 6px 24px rgba(24,45,36,.08)}
+
+/* 表格：圆角容器化 + 表头精修 */
+.table-box{border:1px solid var(--line-soft);border-radius:12px;overflow:hidden;background:#fff}
+table{border-collapse:separate;border-spacing:0}
+th{background:#f6faf7;color:#74817a;font-size:11.5px;letter-spacing:.03em;
+  border-bottom:1px solid var(--line-soft)}
+td{transition:background .12s ease}
+tbody tr:hover td{background:#f9fcfa}
+
+/* 列表行：服务/端点/状态/检索命中/引用 */
+.svc,.ep,.status-row{transition:background .14s ease;border-radius:8px}
+.svc:hover,.ep:hover,.status-row:hover{background:#f8fbf9}
+.svc{padding:12px 10px;margin:0 -10px}
+.ep{padding:8px 10px;margin:0 -10px}
+.status-row{padding:8px 10px;margin:0 -10px}
+.hit,.ref{transition:border-color .16s ease,box-shadow .16s ease}
+.hit:hover,.ref:hover{box-shadow:var(--shadow-sm)}
+.hit .src{color:#74817a}
+
+/* 标签胶囊化 */
+.tag{border-radius:999px;padding:2px 9px;font-size:10.5px;font-weight:500}
+.tag-off{border-radius:999px}
+
+/* 空态虚线框 */
+.empty-box{border:1.5px dashed #d8e4dc;border-radius:12px;background:#fdfefd;line-height:1.7}
+
+/* 键盘键与行内代码 */
+kbd{background:#fff;border-radius:5px;box-shadow:0 1px 0 rgba(0,0,0,.06)}
+code{font:11.5px Consolas,monospace;background:#f3f7f4;border:1px solid var(--line-soft);
+  border-radius:5px;padding:1px 6px;color:var(--accent-2)}
+
+/* 提交区与顶栏微调 */
+.composer{border-radius:16px}
+.model-chip{border-radius:999px}
+.call-entry{border-radius:999px;transition:.15s ease}
+.user-chip{transition:.15s ease;box-shadow:var(--shadow-sm)}
+.user-chip:hover{border-color:#b6d5c5;background:var(--accent-soft);transform:translateY(-1px)}
+.user-chip .role{background:var(--accent-soft);color:var(--accent-2);font-weight:600}
+
+/* 弹窗与浮层入场 */
+.modal-mask{animation:fadeIn .16s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.modal{animation:popIn .2s ease both}
+@keyframes popIn{from{opacity:0;transform:translateY(10px) scale(.99)}
+  to{opacity:1;transform:none}}
+.panel-pop,.kb-menu,.popover{animation:fadeIn .14s ease}
+
+/* 按钮统一微交互 */
+.mini:hover{transform:translateY(-1px)}
+.mini.danger:hover{border-color:#dca39a;background:var(--warn-bg);color:var(--warn)}
+.btn:active,.mini:active,.round:active{transform:translateY(0) scale(.98)}
+
+/* 移动端：登录卡与弹窗适配 */
+@media (max-width:640px){
+  .login-card{border-radius:16px;padding:22px 20px 18px}
+  .card::before{opacity:.45}
+  .svc,.ep,.status-row{margin:0 -6px;padding-left:6px;padding-right:6px}
+}
+
+.login-card{background:#fff;border:1px solid var(--line-soft);border-radius:16px;
+  box-shadow:0 18px 50px rgba(0,0,0,.14);width:min(340px,90vw);padding:26px 26px 20px}
+.login-card .brand{display:flex;align-items:center;gap:10px}
+.login-card .brand .logo{width:34px;height:34px;border-radius:9px;
+  background:linear-gradient(140deg,#3f9273,#24614e);
+  color:#fff;display:flex;align-items:center;justify-content:center;
+  font-weight:700;font-size:17px;box-shadow:0 3px 10px rgba(47,122,98,.26)}
+.login-card h2{font-size:16px;margin:0}
+.login-card .sub{color:var(--muted);font-size:11.5px;margin:3px 0 16px}
+.login-card label{display:block;font-size:11.5px;color:var(--muted2);margin:10px 0 4px}
+.login-card input{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;
+  padding:9px 11px;font-size:13.5px;outline:0;background:#fff;color:var(--text)}
+.login-card input:focus{border-color:#8fb99f}
+.login-err{color:#c0392b;font-size:11.5px;min-height:16px;margin-top:8px}
+.login-card .btn{width:100%;margin-top:6px;padding:9px 0}
+.login-foot{border-top:1px solid var(--line-soft);margin-top:16px;padding-top:10px;
+  color:var(--muted);font-size:10.5px;line-height:1.6}
+.user-chip{display:none;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;
+  border-radius:999px;padding:4px 11px;font-size:12px;color:var(--text);cursor:pointer}
+.user-chip:hover{background:#f7f7f6}
+.user-chip.show{display:flex}
+.user-chip .role{color:var(--muted);font-size:10.5px;background:var(--accent-soft,#eef5ef);
+  border-radius:999px;padding:1px 7px}
+.usr-row{display:flex;align-items:center;gap:8px;border:1px solid var(--line-soft);
+  border-radius:9px;padding:8px 11px;margin-bottom:7px;font-size:12.5px}
+.usr-row .nm{font-weight:600}
+.usr-row .meta{color:var(--muted);font-size:11px;flex:1}
+.tag-off{color:#c0392b;font-size:10.5px;border:1px solid #e5b6b0;border-radius:999px;padding:1px 7px}
+.ctx-part{border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin-bottom:8px;
+  font-size:12.5px;white-space:pre-wrap;line-height:1.7}
+.ctx-part.target{border-color:#bcdcc9;background:#f6fbf8}
+.ctx-part .ord{color:var(--muted);font-size:11px;margin-bottom:5px}
+.hidden{display:none !important}
+
+/* ---------- 视觉润色：保持 llama.cpp 极简白底骨架，增加层次与品牌感 ---------- */
+body{font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",Inter,-apple-system,
+  BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg)}
+.main{background:radial-gradient(1000px 420px at 50% -190px,#eef6f1 0%,rgba(255,255,255,0) 72%)}
+.sidebar{background:var(--side);border-right-color:var(--line);padding:14px 11px 10px}
+.brand{padding:3px 6px 17px;letter-spacing:0}
+.brand .txt{display:flex;align-items:center;gap:9px}
+.brand-mark{width:25px;height:25px;border-radius:8px;flex:none;
+  background:linear-gradient(140deg,#3f9273,#24614e);color:#fff;display:flex;
+  align-items:center;justify-content:center;font-size:13.5px;font-weight:700;
+  box-shadow:0 2px 7px rgba(47,122,98,.24)}
+.nav-item{position:relative;border-radius:9px;padding:8px 10px;color:var(--muted2);
+  transition:background .15s ease,color .15s ease}
+.nav-item:hover{background:var(--hover);color:var(--text)}
+.nav-item.active{background:var(--accent-soft);color:var(--accent-2);font-weight:600}
+.nav-item.active::before{content:"";position:absolute;left:0;top:8px;bottom:8px;
+  width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.nav-item.active svg{opacity:1;color:var(--accent)}
+.nav-item .badge{background:#fff;border-color:var(--line);color:var(--accent-2)}
+.group{color:#99a49d;font-weight:600;letter-spacing:.05em;padding-top:22px}
+.group .dot{background:var(--accent);opacity:.55}
+.conv{border-radius:9px;transition:background .15s ease}
+.conv.active{background:var(--accent-soft);color:var(--accent-2);font-weight:600}
+.topbar{border-bottom:1px solid var(--line-soft);padding:0 22px;
+  background:rgba(255,255,255,.86);backdrop-filter:blur(6px)}
+.topbar .crumb{color:var(--muted);font-size:12px}
+.kb-select{border-color:var(--line);background:var(--chip);color:var(--accent-2);
+  border-radius:18px;transition:.15s ease}
+.kb-select:hover{border-color:#b6d5c5;background:var(--accent-soft)}
+.kb-menu,.popover,.modal{border-radius:14px;box-shadow:var(--shadow-md);border-color:var(--line)}
+.kb-menu .mi,.popover h4{border-radius:8px}
+.page-head h2{font-size:21px;color:var(--text);letter-spacing:-.01em}
+.page-head p{color:var(--muted2)}
+.card{border-radius:14px;border-color:var(--line);padding:20px 22px;
+  box-shadow:var(--shadow-sm);transition:box-shadow .18s ease}
+.card:hover{box-shadow:0 4px 20px rgba(24,45,36,.06)}
+.card h3{color:var(--text)}
+.card h3::before{content:"";display:inline-block;width:3px;height:13px;
+  border-radius:2px;background:var(--accent);margin-right:8px;vertical-align:-1px}
+.btn{background:var(--accent);border-color:var(--accent);border-radius:9px;
+  box-shadow:0 2px 8px rgba(47,122,98,.18);transition:.15s ease}
+.btn:hover{background:var(--accent-2);border-color:var(--accent-2)}
+.btn.ghost{box-shadow:none;color:var(--muted2)}
+.mini{border-radius:7px;transition:.15s ease}
+.mini:hover{border-color:var(--accent);color:var(--accent-2);background:var(--accent-soft)}
+textarea.inp:focus,input.inp:focus,select.inp:focus{border-color:#a9cfbd;
+  box-shadow:0 0 0 3px var(--accent-ring)}
+th{background:#f7faf8;color:var(--muted2);font-weight:600}
+tbody tr{transition:background .15s ease}
+tbody tr:hover{background:#fbfdfb}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.tag.t-pref{background:var(--accent-soft);color:var(--accent-2)}
+.tag.t-fact{background:#eef2fb;color:#3b5fa5}
+.mem-item{border:1px solid var(--line-soft);border-radius:11px;padding:11px 13px;margin:8px 0;background:#fcfcfb}
+.mem-line{display:flex;gap:9px;align-items:flex-start}
+.mem-content{font-size:13px;line-height:1.6;color:var(--text)}
+.mem-meta{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:11.5px;align-items:center}
+.mem-meta .right{margin-left:auto}
+.hit,.ref,.job,.ctx-part{border-radius:11px;border-color:var(--line-soft)}
+.hit:hover,.ref:hover{border-color:#cde2d6}
+.kb-card{border-radius:14px;box-shadow:var(--shadow-sm);transition:.18s ease}
+.kb-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-md)}
+.kb-card.active{border-color:#a9cfbd;background:linear-gradient(180deg,#fbfefc,#fff);
+  box-shadow:0 3px 14px rgba(47,122,98,.09)}
+.flow-step.done{color:var(--accent-2);font-weight:600}
+.flow-step.done .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.status-row .lb{color:var(--muted2)}
+.side-foot{white-space:normal;line-height:1.5;font-size:10.5px}
+.toast{background:#203a30;border-radius:10px;box-shadow:var(--shadow-md)}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#dfe7e1;border-radius:8px}
+::-webkit-scrollbar-thumb:hover{background:#c9d8ce}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 空状态 ---------- */
+.empty .mark{width:56px;height:56px;border-radius:18px;margin:0 auto 18px;
+  background:linear-gradient(140deg,#3f9273,#24614e);color:#fff;display:flex;
+  align-items:center;justify-content:center;
+  box-shadow:0 12px 30px rgba(47,122,98,.22)}
+.empty h1{font-size:28px;color:var(--text)}
+.empty p{color:var(--muted2);font-size:13.5px}
+.quick{display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+.quick button{display:flex;align-items:center;gap:8px;border:1px solid var(--line);
+  background:#fff;border-radius:12px;padding:10px 14px;color:var(--muted2);
+  font-size:12.5px;box-shadow:var(--shadow-sm);transition:.16s ease}
+.quick button:hover{transform:translateY(-2px);border-color:#b6d5c5;
+  color:var(--accent-2);box-shadow:var(--shadow-md)}
+.quick svg{color:var(--accent)}
+
+/* ---------- 输入区 ---------- */
+.kb-strip{background:var(--accent-soft);border-color:#dcebe3;color:var(--accent-2);
+  border-radius:16px}
+.kb-strip b{color:var(--accent-2)}
+.kb-strip button{color:var(--accent-2)}
+.composer{border-radius:20px;border-color:var(--line);padding:14px 14px 10px;
+  box-shadow:0 4px 20px rgba(24,45,36,.07),0 1px 3px rgba(24,45,36,.04);
+  transition:border-color .18s ease,box-shadow .18s ease}
+.composer:focus-within{border-color:#a9cfbd;
+  box-shadow:0 0 0 4px var(--accent-ring),0 6px 24px rgba(24,45,36,.07)}
+.composer.drag{border-color:var(--accent);background:var(--accent-soft)}
+.composer textarea{font-family:inherit}
+.round{transition:.15s ease}
+.round.send{background:var(--accent);border-color:var(--accent);
+  box-shadow:0 2px 8px rgba(47,122,98,.24)}
+.round.send:hover{background:var(--accent-2);border-color:var(--accent-2)}
+.model-chip{border-color:var(--line);background:var(--chip);color:var(--accent-2)}
+.tip{color:#a0aaa4}
+
+/* ---------- 消息气泡 ---------- */
+.msg.user .bubble{background:var(--accent-soft);color:#203a30;
+  border-radius:16px 16px 5px 16px;padding:10px 15px;box-shadow:var(--shadow-sm)}
+.msg.ai{display:flex;gap:11px;align-items:flex-start}
+.ai-avatar{width:27px;height:27px;border-radius:9px;flex:none;margin-top:1px;
+  background:linear-gradient(140deg,#3f9273,#24614e);color:#fff;display:flex;
+  align-items:center;justify-content:center;font-size:13.5px;font-weight:700;
+  box-shadow:0 2px 7px rgba(47,122,98,.2)}
+.msg.ai .body{flex:1;min-width:0}
+.msg.ai .meta{display:flex;align-items:center;gap:7px;color:var(--muted);
+  font-size:11px;margin-bottom:7px}
+.msg.ai .bubble{display:inline-block;width:fit-content;max-width:100%;
+  background:#fff;border:1px solid var(--line-soft);
+  border-radius:4px 14px 14px 14px;padding:12px 15px;box-shadow:var(--shadow-sm);
+  line-height:1.78;font-size:13px}
+.ref-toggle{color:var(--accent-2);background:var(--accent-soft);
+  border:1px solid #dcebe3;border-radius:20px;padding:5px 12px;font-size:11.5px;
+  transition:.15s ease}
+.ref-toggle:hover{color:var(--accent-2);background:#dceee4}
+.ref{background:#fafcfa}
+.dots{display:inline-flex;gap:4px;align-items:center}
+.dots i{width:5px;height:5px;border-radius:50%;background:var(--accent);
+  animation:pulse 1.2s ease-in-out infinite}
+.dots i:nth-child(2){animation-delay:.18s}
+.dots i:nth-child(3){animation-delay:.36s}
+@keyframes pulse{0%,60%,100%{opacity:.3;transform:scale(.8)}30%{opacity:1;transform:scale(1.15)}}
+.answer-note{margin:8px 0 0 38px;color:var(--muted);font-size:11.5px;
+  display:flex;align-items:center;gap:6px}
+.answer-note::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--accent)}
+
+@media(max-width:720px){
+  .sidebar{width:180px}.scroll{padding:20px 16px 36px}.composer{width:100%}
+  .kv{grid-template-columns:130px 1fr}.ep .d{display:none}
+  .kb-menu{right:12px}
+}
+
+/* ---------- local voice ---------- */
+.mic-btn.rec{background:var(--warn-bg);border-color:#e8c4bc;color:var(--warn);
+  animation:micPulse 1.3s infinite}
+@keyframes micPulse{0%,100%{box-shadow:0 0 0 0 rgba(194,86,60,.30)}
+  50%{box-shadow:0 0 0 6px rgba(194,86,60,0)}}
+.voice-opt{margin-left:9px;white-space:nowrap;cursor:pointer;color:var(--muted2)}
+.voice-opt input{vertical-align:-1px;margin:0 3px 0 0;accent-color:var(--accent)}
+.speak-btn{border:0;background:transparent;color:var(--muted);display:inline-flex;
+  align-items:center;gap:4px;font-size:11px;padding:2px 6px;border-radius:5px;margin-left:2px}
+.speak-btn:hover{background:var(--accent-soft);color:var(--accent)}
+.speak-btn.playing,.btn.playing{color:var(--accent);background:var(--accent-soft);
+  border-color:var(--accent)}
+.voice-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.voice-card{border:1px solid var(--line);border-radius:11px;padding:13px 15px;background:#fcfdfc}
+.voice-card .vh{display:flex;align-items:center;gap:7px;font-weight:600;
+  font-size:12.5px;margin-bottom:9px;color:var(--text)}
+.voice-card .vh .right{margin-left:auto}
+.voice-row{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;
+  color:var(--muted);padding:3px 0;border-bottom:1px dashed var(--line-soft)}
+.voice-row:last-of-type{border-bottom:0}
+.voice-row b{font-weight:500;color:var(--muted2);text-align:right;word-break:break-all}
+.voice-bar{margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.voice-note{margin-top:10px;font-size:11px;color:var(--muted);line-height:1.65}
+.voice-note code{background:var(--chip);padding:1px 4px;border-radius:4px}
+
+/* ---------- live voice call (half duplex, fully local) ---------- */
+.call-entry{display:inline-flex;align-items:center;gap:6px;border:1px solid #cfe4d9;
+  background:var(--accent-soft);color:var(--accent-2);border-radius:18px;
+  height:28px;padding:0 11px;font-size:12px;font-weight:550;margin-right:6px}
+.call-entry:hover{background:#dceee4;border-color:#b8d8c8}
+.call-entry svg{width:14px;height:14px}
+.call-mask{position:fixed;inset:0;z-index:60;display:none;align-items:center;
+  justify-content:center;background:rgba(244,248,246,.7);backdrop-filter:blur(3px)}
+.call-mask.open{display:flex}
+.call-panel{width:min(560px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 40px));
+  display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);
+  border-radius:20px;box-shadow:0 24px 70px rgba(24,45,36,.18);overflow:hidden}
+.call-head{display:flex;align-items:center;gap:9px;padding:14px 18px;
+  border-bottom:1px solid var(--line-soft);background:linear-gradient(180deg,#fbfdfc,#fff)}
+.call-head .t{font-size:14px;font-weight:650}
+.call-head .s{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.call-head .sp{flex:1}
+.call-head .tag{font-size:10.5px;color:var(--accent-2);background:var(--accent-soft);
+  border-radius:10px;padding:2px 8px;white-space:nowrap}
+.call-log{flex:1;min-height:150px;overflow-y:auto;padding:16px 18px;
+  display:flex;flex-direction:column;gap:11px;scrollbar-width:thin;
+  background:linear-gradient(180deg,#fff,#fcfdfc)}
+.call-empty{margin:auto;text-align:center;color:var(--muted);font-size:12px;line-height:1.9}
+.call-line{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.7}
+.call-line .who{flex:none;font-size:10.5px;color:#fff;border-radius:6px;
+  padding:1px 6px;margin-top:2px;background:#7f9a8e}
+.call-line.me .who{background:var(--accent)}
+.call-line .txt{flex:1;white-space:pre-wrap;word-break:break-word}
+.call-line.pending .txt{color:var(--muted);font-style:italic}
+.call-orb-wrap{display:flex;flex-direction:column;align-items:center;padding:10px 18px 2px}
+.call-orb{position:relative;width:100px;height:100px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;color:#fff;
+  background:linear-gradient(140deg,#3f9273,#24614e);
+  box-shadow:0 8px 26px rgba(47,122,98,.25);transition:background .3s ease}
+.call-orb::before,.call-orb::after{content:"";position:absolute;inset:0;
+  border-radius:50%;border:2px solid rgba(47,122,98,.28);opacity:0}
+.call-orb.listen::before,.call-orb.listen::after{animation:callRing 2s ease-out infinite}
+.call-orb.listen::after{animation-delay:.9s}
+.call-orb.speak{background:linear-gradient(140deg,#4aa584,#2b735c)}
+.call-orb.speak::before{animation:callRing 1.3s ease-out infinite}
+.call-orb.think{background:linear-gradient(140deg,#7f9a8e,#4c655a)}
+.call-orb.think svg{animation:callSpin 2.4s linear infinite}
+.call-orb.recog{background:linear-gradient(140deg,#c58a5a,#a46a3d)}
+.call-orb.muted{background:linear-gradient(140deg,#b5bdb8,#8d9892)}
+@keyframes callRing{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.7);opacity:0}}
+@keyframes callSpin{to{transform:rotate(360deg)}}
+.call-meter{width:132px;height:4px;border-radius:3px;background:var(--line-soft);
+  margin-top:12px;overflow:hidden}
+.call-meter i{display:block;height:100%;width:0;border-radius:3px;
+  background:var(--accent);transition:width .12s linear}
+.call-state{font-size:13.5px;font-weight:600;margin-top:12px;color:var(--text)}
+.call-hint{font-size:11.5px;color:var(--muted);margin-top:4px;text-align:center;min-height:18px}
+/* One-tap audio check: on a phone the most common "no sound" is a muted
+   media channel / silent switch, which no amount of server-side code fixes. */
+.call-test{display:flex;gap:8px;align-items:center;justify-content:center;
+  flex-wrap:wrap;padding:8px 18px 0;font-size:10.5px;color:var(--muted)}
+.call-test .call-btn{padding:3px 10px;font-size:11px}
+.call-test .call-btn:disabled{opacity:.6}
+.call-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:14px 18px 6px}
+.call-btn{border:1px solid var(--line);background:#fff;color:var(--muted2);
+  border-radius:20px;padding:7px 13px;font-size:12px;display:inline-flex;
+  align-items:center;gap:6px}
+.call-btn:hover{background:var(--hover)}
+.call-btn.on{background:var(--accent-soft);border-color:#cfe4d9;color:var(--accent-2)}
+.call-btn.hang{background:#fdf0ed;border-color:#f2d2c9;color:#b4482f}
+.call-btn.hang:hover{background:#fbe3dd}
+.call-foot{text-align:center;font-size:10.5px;color:var(--muted);
+  padding:4px 18px 15px;line-height:1.7}
+/* Minimised: floating bar, the chat thread behind stays visible + clickable. */
+.call-mask.min{align-items:flex-end;justify-content:flex-end;padding:16px;
+  background:transparent;backdrop-filter:none;pointer-events:none}
+.call-mask.min .call-panel{width:290px;max-height:none;pointer-events:auto;
+  border-radius:15px;box-shadow:var(--shadow-md)}
+.call-mask.min .call-head{padding:9px 12px;gap:6px}
+.call-mask.min .call-head .t{font-size:12px;white-space:nowrap}
+.call-mask.min .call-head .s{display:none}
+.call-mask.min .call-head .tag{font-size:10px;padding:2px 5px}
+.call-mask.min .call-log,.call-mask.min .call-meter,
+  .call-mask.min .call-hint,.call-mask.min .call-test,
+  .call-mask.min .call-foot{display:none}
+.call-mask.min .call-orb-wrap{padding:9px 12px 0}
+.call-mask.min .call-orb{width:38px;height:38px;box-shadow:none}
+.call-mask.min .call-orb svg{width:18px;height:18px}
+.call-mask.min .call-state{font-size:11.5px;margin-top:7px}
+.call-mask.min .call-actions{padding:8px 10px 11px;gap:5px}
+.call-mask.min .call-btn{padding:5px 8px;font-size:11px}
+
+/* ---------- 手机浏览器适配 (<=720px) ---------- */
+@media(max-width:720px){
+  html,body{height:100%;overflow:hidden}
+  .app{height:100vh;height:100dvh;width:100%}
+
+  /* 侧栏改为默认收起的抽屉，不再抢占主内容宽度 */
+  .sidebar,.app.side-collapsed .sidebar{
+    position:fixed;top:0;left:0;bottom:0;z-index:80;flex:none;
+    width:min(274px,82vw);
+    padding:calc(13px + env(safe-area-inset-top)) 10px calc(10px + env(safe-area-inset-bottom));
+    border-right:1px solid var(--line);transform:translateX(-105%);
+    transition:transform .22s ease;box-shadow:none}
+  .app.drawer-open .sidebar{transform:translateX(0);box-shadow:12px 0 40px rgba(24,45,36,.18)}
+  .drawer-shade{display:none;position:fixed;inset:0;z-index:79;background:rgba(20,30,25,.34)}
+  .app.drawer-open .drawer-shade{display:block}
+  .main{width:100%;min-width:0}
+
+  /* 顶栏：汉堡常显，选择器弹性收缩，按钮不再溢出 */
+  .topbar{height:auto;min-height:52px;flex:none;gap:5px;
+    padding:calc(6px + env(safe-area-inset-top)) 8px 6px}
+  .topbar .sp,.crumb{display:none}
+  .expand-btn{display:flex!important}
+  .icon-btn{width:36px;height:36px;flex:none}
+  .kb-select{flex:1 1 auto;min-width:0;max-width:none;height:34px;padding:4px 9px}
+  .kb-select .nm{flex:1;min-width:0;max-width:none}
+  .call-entry{flex:none;height:34px;padding:0 10px;margin-right:0}
+  .call-entry .call-label{display:none}
+  .kb-menu,.popover,.panel-pop{top:calc(52px + env(safe-area-inset-top))}
+  .kb-menu{width:min(264px,calc(100vw - 24px));right:12px}
+  .popover{width:min(310px,calc(100vw - 24px));right:12px}
+  .panel-pop{width:calc(100vw - 24px);right:12px}
+  .panel-pop .pb{max-height:60vh}
+
+  /* 内容区 */
+  .scroll{padding:16px 12px calc(28px + env(safe-area-inset-bottom))}
+  .wrap{max-width:100%}
+  .page-head h2{font-size:18px}
+  .page-head p{font-size:12px}
+  .card{padding:14px 13px;margin-bottom:12px}
+  .card h3{font-size:13.5px}
+  .chat-stage{padding:8px 12px 0}
+  .empty .mark{width:48px;height:48px;margin-bottom:12px}
+  .empty h1{font-size:21px}
+  .empty p{font-size:12.5px}
+  .quick{gap:8px;margin-top:16px}
+  .quick button{padding:9px 12px;font-size:12px}
+  .thread{max-width:100%}
+  .msg.user .bubble{max-width:88%}
+  .answer-note{margin-left:0}
+
+  /* 输入区 */
+  .composer-wrap{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+  #view-chat.centered .composer-wrap{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+  .composer{width:100%;border-radius:18px;padding:11px 10px 8px}
+  .composer textarea{font-size:16px;line-height:1.5}
+  .composer-actions{gap:6px}
+  .round{width:38px;height:38px}
+  .model-chip{max-width:44vw;font-size:10.5px;padding:4px 7px}
+  .model-chip span{max-width:32vw}
+  .kb-strip{font-size:10.5px;flex-wrap:wrap}
+  .tip{font-size:10.5px;line-height:1.6;margin-top:7px}
+  .voice-opt{font-size:10.5px}
+
+  /* 16px 表单字号：iOS Safari 聚焦时不会自动放大页面 */
+  textarea.inp,input.inp,select.inp{font-size:16px}
+  .inp.sm{font-size:16px;padding:7px 9px}
+  .row{gap:7px}
+  .row .inp[style*="min-width"]{min-width:0!important;flex:1 1 140px}
+  .btn{min-height:38px;padding:9px 14px}
+  .mini{min-height:32px;padding:6px 10px;font-size:12px}
+  .nav-item{min-height:40px;padding:9px}
+  .conv{padding:9px 8px}
+  .conv .del{opacity:1;width:30px;height:30px}
+  .ref-toggle,.ctx-btn,.ref .src .ctx-btn{min-height:30px}
+  .copy{min-width:30px;min-height:30px}
+  .voice-bar{gap:7px}
+  .voice-bar .inp[style*="min-width"]{flex:1 1 100%}
+
+  /* 宽表在手机上改为卡片，操作按钮整行可见 */
+  #docTable table,#modelTable table{display:block;width:100%}
+  #docTable tr:first-child,#modelTable tr:first-child{display:none}
+  #docTable tr,#modelTable tr{display:grid;grid-template-columns:1fr 1fr;gap:3px 10px;
+    border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;background:#fff}
+  #docTable td,#modelTable td{border:0;padding:2px 0;font-size:12px;min-width:0;word-break:break-all}
+  #docTable td:first-child,#modelTable td:first-child{grid-column:1/-1;font-weight:600}
+  #docTable td:last-child,#modelTable td:last-child{grid-column:1/-1;display:flex;
+    gap:6px;flex-wrap:wrap;padding-top:8px;white-space:normal}
+  #docTable td:nth-child(2)::before{content:"类型：";color:var(--muted)}
+  #docTable td:nth-child(3)::before{content:"片段：";color:var(--muted)}
+  #docTable td:nth-child(4)::before{content:"状态：";color:var(--muted)}
+  #docTable td:nth-child(5)::before{content:"路径：";color:var(--muted)}
+  #modelTable td:nth-child(2)::before{content:"架构：";color:var(--muted)}
+  #modelTable td:nth-child(3)::before{content:"参数量：";color:var(--muted)}
+  #modelTable td:nth-child(4)::before{content:"张量：";color:var(--muted)}
+  #modelTable td:nth-child(5)::before{content:"体积：";color:var(--muted)}
+  #modelTable td:nth-child(6)::before{content:"状态：";color:var(--muted)}
+  td.path{max-width:none;grid-column:1/-1;font-size:10.5px}
+
+  /* 浮层 / 网格 */
+  .kb-grid,.voice-grid{grid-template-columns:1fr}
+  .kv{grid-template-columns:110px 1fr}
+  .ep .d{display:none}
+  .modal{width:calc(100vw - 24px);max-height:86dvh;padding:16px 14px;border-radius:12px}
+  .toast{bottom:calc(18px + env(safe-area-inset-bottom));max-width:88vw}
+  .svc{gap:8px}
+  .status-row .lb{white-space:normal}
+
+  /* 语音通话整屏化，四个按钮一行排开 */
+  .call-mask{padding:0;align-items:stretch;justify-content:stretch;
+    background:#fff;backdrop-filter:none}
+  .call-panel{width:100%;height:100dvh;max-height:none;border:0;border-radius:0;
+    padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .call-head{padding:10px 12px}
+  .call-log{padding:12px;min-height:100px}
+  .call-orb{width:80px;height:80px}
+  .call-orb svg{width:28px;height:28px}
+  .call-actions{gap:6px;padding:10px 10px 4px}
+  .call-btn{flex:1 1 auto;justify-content:center;min-height:42px;padding:8px 6px}
+  .call-foot{padding:4px 12px calc(12px + env(safe-area-inset-bottom))}
+  .call-mask.min{padding:8px;align-items:flex-end;justify-content:center;background:transparent}
+  .call-mask.min .call-panel{width:min(290px,calc(100vw - 16px));height:auto;max-height:none;
+    border:1px solid var(--line);border-radius:15px;
+    padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+}
+@media(max-width:380px){
+  .topbar{gap:3px;padding-left:6px;padding-right:6px}
+  .icon-btn{width:32px;height:32px}
+  .kb-select{padding:4px 7px}
+  .call-entry{padding:0 8px}
+  .call-btn{font-size:11px;padding:7px 4px}
+  .quick button{font-size:11px;padding:8px 10px}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <div class="drawer-shade" id="drawerShade"></div>
+
+  <aside class="sidebar">
+    <div class="brand"><span class="txt"><span class="brand-mark">智</span><span>小智</span></span>
+      <button class="icon-btn" id="collapseBtn" title="收起侧栏" aria-label="收起侧栏"></button>
+    </div>
+    <nav class="nav" id="mainNav"></nav>
+    <div class="group"><span class="dot"></span>知识库</div>
+    <nav class="nav" id="kbNav"></nav>
+    <div class="group"><span class="dot"></span>会话记录 <span class="tail" id="convScope"></span></div>
+    <div class="conv-list" id="convList"><div class="conv-empty">暂无会话</div></div>
+    <div class="side-foot"><span class="dot-ok" id="footDot"></span><span id="footText">本地知识库 · 就绪</span></div>
+  </aside>
+
+  <section class="main">
+    <header class="topbar">
+      <button class="icon-btn expand-btn" id="expandBtn" title="展开侧栏" aria-label="展开侧栏"></button>
+      <div class="crumb" id="crumb"></div>
+      <div class="sp"></div>
+      <button class="kb-select" id="kbSelect" title="切换当前知识库"></button>
+      <button class="call-entry" id="callBtn" title="开始本地语音通话（实时对话并写入聊天记录）"></button>
+      <button class="icon-btn top-btn" id="guideBtn" title="使用引导" aria-label="使用引导"></button>
+      <button class="icon-btn top-btn" id="jobsBtn" title="任务中心" aria-label="任务中心"></button>
+      <button class="user-chip" id="userChip" title="账号与用户管理"></button>
+      <button class="icon-btn" id="settingsBtn" title="引擎状态" aria-label="引擎状态"></button>
+    </header>
+
+    <!-- ============ chat ============ -->
+    <div class="view active centered" id="view-chat">
+      <div class="chat-stage" id="chatStage">
+        <div class="empty" id="emptyState">
+          <div class="mark" id="emptyMark"></div>
+          <h1>本地知识库助手</h1>
+          <p>基于本地模型检索你的文档，回答附来源引用，数据不出本机</p>
+          <div class="quick">
+            <button id="quickDocs" title="导入文档到当前知识库"></button>
+            <button id="quickSearch" title="在知识库中语义检索"></button>
+            <button id="quickUpload" title="上传文件到当前知识库"></button>
+          </div>
+        </div>
+        <div class="thread" id="thread"></div>
+      </div>
+      <div class="composer-wrap">
+        <div class="kb-strip" id="kbStrip"></div>
+        <div class="composer" id="composer">
+          <textarea id="q" rows="1" placeholder="输入你的问题，或把文件拖进来…"></textarea>
+          <div class="composer-actions">
+            <button class="round" id="plusBtn" title="上传文件到当前知识库" aria-label="上传文件"></button>
+            <button class="round mic-btn" id="micBtn" title="语音输入（点一下开始听写，再点一下停止并发送）" aria-label="语音输入"></button>
+            <div class="sp"></div>
+            <button class="model-chip" id="modelChip" title="当前生成模型"></button>
+            <button class="round send" id="sendBtn" title="发送" aria-label="发送"></button>
+          </div>
+        </div>
+        <div class="tip">按 <kbd>Enter</kbd> 发送，<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 点麦克风开始听写，边说边上屏，说完再点一下麦克风停止并发送 · 拖入文件可直接入库</div>
+      </div>
+      <input type="file" id="fileInput" class="hidden" multiple
+             accept=".bat,.bmp,.c,.cc,.cpp,.cs,.csv,.doc,.docx,.epub,.go,.h,.hpp,.htm,.html,.ini,.java,.jpeg,.jpg,.js,.json,.jsx,.log,.markdown,.md,.odp,.ods,.odt,.otp,.ots,.ott,.pdf,.png,.ppsx,.ppt,.pptx,.ps1,.py,.rs,.rst,.rtf,.sh,.sql,.tif,.tiff,.toml,.ts,.tsx,.txt,.webp,.xls,.xlsm,.xlsx,.xltm,.xltx,.xml,.yaml,.yml">>
+    </div>
+
+    <!-- ============ knowledge bases ============ -->
+    <div class="view" id="view-collections">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>分库管理</h2>
+          <p>每个知识库独立存放文档与向量；切换顶部选择器后，导入、检索、问答都只作用于当前库。六步业务流程在右上角「使用引导」里查看。</p></div>
+        <div class="card">
+          <h3>新建知识库</h3>
+          <div class="row">
+            <input class="inp" id="newKbName" style="flex:1;min-width:180px" placeholder="知识库名称，例如：项目文档">
+            <input class="inp" id="newKbDesc" style="flex:2;min-width:200px" placeholder="描述（可选）">
+            <button class="btn" id="createKbBtn">创建</button>
+          </div>
+          <div class="note" id="createKbNote"></div>
+        </div>
+        <div class="card"><h3>全部知识库 <button class="mini right" id="refreshKbs">刷新</button></h3>
+          <div class="kb-grid" id="kbGrid"></div></div>
+      </div></div>
+    </div>
+
+    <!-- ============ search ============ -->
+    <div class="view" id="view-search">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>语义检索</h2><p>在当前知识库做语义检索，不调用生成模型；可调召回数量与相似度阈值。</p></div>
+        <div class="card">
+          <div class="row"><input class="inp" id="sQuery" style="flex:1;min-width:220px" placeholder="输入要检索的内容…">
+            <button class="btn" id="sBtn">检索</button></div>
+          <div class="row" style="margin-top:11px">
+            <span class="hint">召回条数</span><input class="inp sm" id="sTopK" type="number" min="1" max="20" value="5" style="width:70px">
+            <span class="hint">最低相似度</span><input class="inp sm" id="sMin" type="number" min="0" max="1" step="0.05" value="0" style="width:80px">
+            <label class="hint" style="display:flex;align-items:center;gap:5px">
+              <input type="checkbox" id="sAll"> 跨全部知识库</label>
+            <span class="hint" id="sScope"></span>
+          </div>
+          <div class="note" id="sNote"></div>
+        </div>
+        <div class="card"><h3>命中片段 <span class="hint right" id="sCount"></span></h3>
+          <div id="sHits"><div class="empty-box">暂无检索结果</div></div></div>
+      </div></div>
+    </div>
+
+    <!-- ============ endpoints ============ -->
+    <div class="view" id="view-endpoints">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>服务端点</h2><p>本机 HTTP 服务与可调用接口清单，供智枢等 Agent 直接接入（非 MCP 协议服务器）。</p></div>
+        <div class="card"><h3>本地服务</h3><div id="svcList"></div></div>
+        <div class="card"><h3>接口清单 <span class="hint right" id="epScope">本机访问</span></h3>
+          <div id="epList"></div><div class="note" id="epNote"></div></div>
+      </div></div>
+    </div>
+
+    <!-- ============ documents ============ -->
+    <div class="view" id="view-docs">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>当前库文档</h2>
+          <p>当前知识库：<b id="docsKbName">-</b> · 导入文档并自动切分、向量化；支持 md / txt / 代码 / pdf / docx / pptx / xlsx / epub / odt / rtf / doc / xls / ppt 等。</p></div>
+        <div class="card">
+          <h3>导入文档 <button class="mini right" id="pickFiles">从浏览器上传</button></h3>
+          <div class="note" style="margin:0 0 10px" id="ingestScope"></div>
+          <textarea class="inp" id="docPaths" rows="3" placeholder="每行一个文件或目录路径，例如：&#10;D:\data\notes&#10;D:\data\docs\manual.pdf"></textarea>
+          <div class="row" style="margin-top:10px"><button class="btn" id="ingestBtn">导入并建立索引</button>
+            <span class="hint">单文件上限 40MB · 只读解析，不改动源文件</span></div>
+        </div>
+        <div class="card"><h3>已入库文档 <button class="mini right" id="refreshDocs">刷新</button></h3>
+          <div id="docTable"></div></div>
+        <div class="card"><h3>任务中心 <span class="hint">与右上角任务面板同步</span>
+          <button class="mini right" id="refreshJobs">刷新</button></h3>
+          <div id="jobList"></div></div>
+        <div class="card hidden" id="chunkCard"><h3>片段预览 <button class="mini right" id="closeChunks">关闭</button></h3>
+          <div id="chunkList"></div></div>
+      </div></div>
+    </div>
+
+    <!-- ============ gguf models ============ -->
+    <div class="view" id="view-models">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>模型档案</h2>
+          <p>只读解析 GGUF 文件头的盘点清单，<b>不代表已加载运行</b>；当前实际运行的模型请看右上角「引擎状态」。档案不加载权重，TB 级模型也能秒级建档。</p></div>
+        <div class="card">
+          <h3>本地语音模型 <button class="mini right" id="refreshVoice">刷新状态</button></h3>
+          <div class="voice-grid" id="voiceGrid"><div class="empty-box">正在读取语音模型状态…</div></div>
+          <div class="voice-bar">
+            <input class="inp sm" id="ttsTestText" value="你好，这是本地语音合成测试。" aria-label="试听文本" style="flex:1;min-width:180px">
+            <input class="inp sm" id="ttsSpeaker" type="number" min="0" max="200" value="0" title="发音人编号（0 起）" aria-label="发音人编号" style="width:78px">
+            <button class="btn" id="ttsTestBtn">试听合成</button>
+            <span class="hint">发音人编号从 0 开始</span>
+          </div>
+          <div class="voice-note" id="voiceNote"></div>
+        </div>
+        <div class="card">
+          <h3>扫描模型 <button class="mini right" id="scanDefault">扫描默认目录</button></h3>
+          <textarea class="inp" id="modelPaths" rows="2" placeholder="每行一个 .gguf 文件或目录，例如：&#10;D:\data\llama_kb\models"></textarea>
+          <div class="row" style="margin-top:10px"><button class="btn" id="scanBtn">解析并入库</button>
+            <span class="hint">解析架构 / 参数量 / 张量 / 量化分布 / 元数据 KV</span></div>
+          <div class="note" id="scanNote"></div>
+        </div>
+        <div class="card"><h3>模型清单 <button class="mini right" id="refreshModels">刷新</button></h3>
+          <div id="modelTable"></div></div>
+        <div class="card hidden" id="modelDetail"><h3>模型详情 <button class="mini right" id="closeModel">关闭</button></h3>
+          <div id="modelBody"></div></div>
+      </div></div>
+    </div>
+
+    <div class="view" id="view-memories">
+      <div class="scroll"><div class="wrap">
+        <div class="page-head"><h2>长期记忆</h2>
+          <p>跨会话记住你的偏好与事实：从对话中自动抽取（规则优先，不额外调用模型），用本地向量召回并注入回答，让系统<b>越用越聪明</b>。记忆按当前知识库隔离，可用 <code>LLAMA_KB_MEMORY=0</code> 整体关闭。</p></div>
+        <div class="card">
+          <div class="row"><h3 style="flex:1">记忆条目 <span class="hint" id="memCount"></span></h3>
+            <button class="mini" id="memRefresh">刷新</button>
+            <button class="mini danger" id="memClear">清空本库</button></div>
+          <div class="note" id="memNote">权重随使用增强、长期不用衰减；重叠度高的新记忆替换旧记忆（矛盾检测）。</div>
+          <div id="memTable"></div>
+        </div>
+      </div></div>
+    </div>
+
+    <div class="kb-menu" id="kbMenu"></div>
+    <div class="panel-pop" id="guidePop">
+      <div class="ph"><h4>使用引导</h4><span class="hint" id="flowHint"></span>
+        <button class="icon-btn" id="guideClose" aria-label="关闭"></button></div>
+      <div class="pb flow-pad"><div class="flow" id="flowBar"></div></div>
+      <div class="pb" style="padding:0 14px 10px">
+        <details id="wiringDoc">
+          <summary style="cursor:pointer;font-size:12px;color:var(--accent-2);outline:none">检索与问答接线设计</summary>
+          <div id="wiringBody" style="margin-top:8px;font-size:11px;line-height:1.75;color:var(--muted2)"></div>
+        </details>
+      </div>
+      <div class="pf" id="guideFoot">点击任一步骤可跳到对应功能；进度按本机浏览器记录，仅用于引导。</div>
+    </div>
+    <div class="panel-pop" id="jobsPop">
+      <div class="ph"><h4>任务中心</h4><span class="hint" id="jobSummary"></span>
+        <button class="icon-btn" id="jobsClose" aria-label="关闭"></button></div>
+      <div class="pb" id="jobPanelList"></div>
+      <div class="pf">导入、上传与重建索引的后台任务在这里统一显示进度；任务记录已持久化到数据库，服务重启后仍可查看历史。</div>
+    </div>
+    <div class="popover" id="settingsPop">
+      <h4>引擎状态</h4><div id="settingsBody"></div>
+      <div class="foot"><span id="netNote">默认仅监听 127.0.0.1，数据不出本机。</span><br>
+        <span id="lanAddr" style="display:none"></span>
+        语音识别 / 合成均为进程内本地模型，不调用云端接口。<br>
+        run <code>switch_model.bat fast|slow</code> 切换生成模型后重启服务 · 0.0.0.0 监听所有网卡，换 Wi-Fi 自动适配证书，手机无需重装 CA · 版本 <b id="appVersion">2.5.44</b></div>
+    </div>
+  </section>
+</div>
+
+<div class="modal-mask" id="ctxMask">
+  <div class="modal">
+    <div class="row"><h3 style="flex:1">引用上下文</h3>
+      <button class="icon-btn" id="ctxClose" aria-label="关闭"></button></div>
+    <div class="sub" id="ctxSub"></div>
+    <div id="ctxBody"></div>
+  </div>
+</div>
+
+<div class="login-mask" id="loginMask">
+  <form class="login-card" id="loginForm">
+    <div class="brand"><div class="logo">智</div>
+      <div><h2>小智 · 本地知识库</h2><div class="sub">多用户登录 · 数据不出本机</div></div></div>
+    <label for="loginUser">用户名</label>
+    <input id="loginUser" autocomplete="username" required>
+    <label for="loginPass">密码</label>
+    <input id="loginPass" type="password" autocomplete="current-password" required>
+    <div class="login-err" id="loginErr"></div>
+    <button class="btn" id="loginBtn" type="submit">登 录</button>
+    <div class="login-foot" id="loginFoot"></div>
+  </form>
+</div>
+
+<div class="modal-mask" id="userMask">
+  <div class="modal" style="width:min(560px,92vw)">
+    <div class="row"><h3 style="flex:1">账号</h3>
+      <button class="icon-btn" id="userClose" aria-label="关闭"></button></div>
+    <div class="sub" id="userWho"></div>
+    <div id="userAdmin" style="display:none">
+      <h3 style="font-size:13px;margin:6px 0 8px">用户管理</h3>
+      <div id="userList"></div>
+      <div class="row" style="gap:8px;margin:10px 0 4px">
+        <input id="nuName" placeholder="用户名" style="flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12.5px">
+        <input id="nuPass" placeholder="密码（至少 6 位）" style="flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12.5px">
+        <select id="nuRole" style="border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:12.5px">
+          <option value="user">成员</option><option value="admin">管理员</option>
+        </select>
+        <button class="mini" id="nuAdd">添加</button>
+      </div>
+    </div>
+    <h3 style="font-size:13px;margin:14px 0 8px">修改密码</h3>
+    <div class="row" style="gap:8px">
+      <input id="cpOld" type="password" placeholder="原密码" style="flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12.5px">
+      <input id="cpNew" type="password" placeholder="新密码（至少 6 位）" style="flex:1;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12.5px">
+      <button class="mini" id="cpBtn">修改</button>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="mini danger" id="logoutBtn">退出登录</button>
+    </div>
+  </div>
+</div>
+<div class="call-mask" id="callMask">
+  <div class="call-panel" role="dialog" aria-label="本地语音通话">
+    <div class="call-head">
+      <span class="t">本地语音通话</span>
+      <span class="s" id="callKbName"></span>
+      <div class="sp"></div>
+      <span class="tag" id="callTurns">0 轮对话</span>
+      <button class="icon-btn" id="callMinBtn" title="最小化，查看聊天记录" aria-label="最小化"></button>
+    </div>
+    <div class="call-log" id="callLog">
+      <div class="call-empty">通话在当前对话中进行，你说的话和助手的回答<br>会实时显示在这里，并同步写入聊天记录</div>
+    </div>
+    <div class="call-orb-wrap">
+      <div class="call-orb" id="callOrb"></div>
+      <div class="call-meter"><i id="callMeter"></i></div>
+      <div class="call-state" id="callState">准备中…</div>
+      <div class="call-hint" id="callHint">全程本地识别与合成，不联网、不出本机</div>
+    </div>
+    <div class="call-test">
+      <button class="call-btn" id="callTestBtn"></button>
+      <span>听不到声音？先点「试听」，再调高媒体音量并关闭静音键</span>
+    </div>
+    <div class="call-actions">
+      <button class="call-btn" id="callMuteBtn"></button>
+      <button class="call-btn" id="callPushBtn" title="立即结束当前这句并识别">说完这句</button>
+      <button class="call-btn" id="callInterruptBtn"></button>
+      <button class="call-btn hang" id="callHangupBtn"></button>
+    </div>
+    <div class="call-foot" id="callFoot">识别后自动回答并朗读 · 每一轮都会写入当前对话 · 回答播放时可点「打断」直接说下一句</div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtSize = n => { n = Number(n||0);
+  return n>=1073741824 ? (n/1073741824).toFixed(2)+' GB'
+       : n>=1048576 ? (n/1048576).toFixed(1)+' MB'
+       : n>=1024 ? (n/1024).toFixed(0)+' KB' : n+' B'; };
+const ICON = {
+  chat:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  mcp:'<path d="m12 2 8 4.5v9L12 20l-8-4.5v-9Z"/><path d="m12 11 8-4.5M12 11v9M12 11 4 6.5"/>',
+  docs:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/>',
+  cube:'<path d="m12 2 9 5v10l-9 5-9-5V7Z"/><path d="m3 7 9 5 9-5M12 12v10"/>',
+  layers:'<path d="m12 2 9 5-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/>',
+  panel:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.51 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  up:'<path d="M12 19V5M6 11l6-6 6 6"/>',
+  trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  chip:'<circle cx="12" cy="12" r="3"/><path d="M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2"/>',
+  refresh:'<path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>',
+  check:'<path d="m5 12 4 4L19 6"/>',
+  close:'<path d="M6 6l12 12M18 6 6 18"/>',
+  chev:'<path d="m6 9 6 6 6-6"/>',
+  guide:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  tasks:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  mic:'<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/>',
+  speaker:'<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  phone:'<path d="M6.5 3h3l1.5 4-2 1.5a12 12 0 0 0 6 6L16.5 12l4 1.5v3a2 2 0 0 1-2.2 2A16 16 0 0 1 4.5 5.2 2 2 0 0 1 6.5 3Z"/>',
+  phoneOff:'<path d="M3 3l18 18M8.5 3H9l1.5 4-1.4 1"/><path d="M6.5 3A2 2 0 0 0 4.5 5.2 16 16 0 0 0 15 17.5"/>',
+  micOff:'<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5 2.2M15 10V5a3 3 0 0 0-5.6-1.5M5 10a7 7 0 0 0 10.5 6M19 10a7 7 0 0 1-.5 2.5M12 17v5M8 22h8"/>',
+  stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M20 17v3H6.5a2.5 2.5 0 0 1 0-5"/>'
+};
+const svg = (name, size) => '<svg width="'+(size||15)+'" height="'+(size||15)+
+  '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" '+
+  'stroke-linecap="round" stroke-linejoin="round">'+ICON[name]+'</svg>';
+
+const VIEWS = {
+  chat:{label:'新建对话', crumb:''},
+  search:{label:'语义检索', crumb:'语义检索'},
+  endpoints:{label:'服务端点', crumb:'服务端点 / 本地接口'},
+  collections:{label:'分库管理', crumb:'知识库 / 分库管理'},
+  docs:{label:'当前库文档', crumb:'知识库 / 当前库文档'},
+  models:{label:'模型档案', crumb:'知识库 / 模型档案'},
+  memories:{label:'长期记忆', crumb:'知识库 / 长期记忆'}
+};
+const KIND_LABEL = {generated:'基于资料生成', greeting:'模型直接回应', general:'通用知识回答',
+  unavailable:'模型未响应', no_match:'未命中资料', empty:'知识库为空',
+  offline:'原文摘录', extract:'原文摘录', search:'仅检索',
+  exact:'知识库精确问答', deterministic:'精确计算/时间', action:'对话式操作'};
+const JOB_KIND = {ingest:'路径导入', upload:'文件上传',
+  'reindex-document':'单文档重建', 'reindex-collection':'整库重建'};
+const MODE_LABEL = {'llama-server':'真实向量', 'local-hash':'哈希降级', '':'-'};
+const answerKindLabel = (kind,mode) => KIND_LABEL[kind] ||
+  (mode==='llama-server'?'本地模型生成':(mode||'检索结果'));
+function noteHTML(note){
+  return (!note || note==='llama-server') ? '' :
+    '<div class="answer-note">'+esc(note)+'</div>';
+}
+const FLOW = [
+  {n:1, label:'建库', view:'collections', key:'kb'},
+  {n:2, label:'导入文档', view:'docs', key:'doc'},
+  {n:3, label:'建立索引', view:'docs', key:'vec'},
+  {n:4, label:'检索验证', view:'search', key:'search'},
+  {n:5, label:'带引用问答', view:'chat', key:'ask'},
+  {n:6, label:'运维重建', view:'collections', key:'ops'}
+];
+let currentView='chat', currentConv=null, busy=false, lastStatus=null, refSeq=0;
+let collections=[], activeCollection=null, flowFlags={}, jobTimer=null;
+try{ flowFlags = JSON.parse(localStorage.getItem('kb_flow')||'{}'); }catch(e){ flowFlags={}; }
+function markFlow(k){ flowFlags[k]=true; try{ localStorage.setItem('kb_flow',JSON.stringify(flowFlags)); }catch(e){} }
+
+/* ---------------- infra ---------------- */
+async function api(path, opts){
+  const r = await fetch(path, opts);
+  if(r.status===401){
+    authState={auth_enabled:true,user:null,role:''};
+    renderUserModal(); showLogin('登录已过期，请重新登录');
+    throw new Error('未登录');
+  }
+  const j = await r.json();
+  if(j.error && !r.ok) throw new Error(j.error);
+  return j;
+}
+const post = (p,obj) => api(p,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(obj||{})});
+let toastTimer;
+function toast(msg){
+  const t=$('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),2600);
+}
+function lines(id){ return $(id).value.split('\n').map(s=>s.trim()).filter(Boolean); }
+function activeKb(){ return collections.find(c=>c.id===activeCollection) || collections[0] || null; }
+function kbScope(all){ return all ? 0 : (activeCollection||0); }
+
+/* ---------------- sidebar / navigation ---------------- */
+function buildNav(){
+  $('mainNav').innerHTML = ['chat','search','endpoints'].map(k =>
+    '<button class="nav-item'+(k===currentView?' active':'')+'" data-view="'+k+'">'+
+    svg({chat:'chat',search:'search',endpoints:'mcp'}[k])+'<span>'+VIEWS[k].label+'</span>'+
+    (k==='endpoints'?'<span class="badge">5</span>':'')+'</button>').join('');
+  $('kbNav').innerHTML = ['collections','docs','models','memories'].map(k =>
+    '<button class="nav-item'+(k===currentView?' active':'')+'" data-view="'+k+'">'+
+    svg({collections:'layers',docs:'docs',models:'cube',memories:'book'}[k])+'<span>'+VIEWS[k].label+'</span>'+
+    (k==='collections'?'<span class="badge" id="kbCount">0</span>':'')+'</button>').join('');
+  document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>go(b.dataset.view));
+  document.querySelectorAll('.nav-item[data-view="chat"]').forEach(b=>
+    b.addEventListener('click',newChat));
+  $('collapseBtn').innerHTML=svg('panel',15);
+  $('expandBtn').innerHTML=svg('panel',15);
+  $('settingsBtn').innerHTML=svg('gear',16);
+  $('guideBtn').innerHTML=svg('guide',16);
+  $('jobsBtn').innerHTML=svg('tasks',16)+'<span class="tbadge" id="jobsBadge"></span>';
+  $('guideClose').innerHTML=svg('close',14);
+  $('jobsClose').innerHTML=svg('close',14);
+  $('plusBtn').innerHTML=svg('plus',16);
+  $('micBtn').innerHTML=svg('mic',15);
+  $('sendBtn').innerHTML=svg('up',15);
+  $('ctxClose').innerHTML=svg('close',15);
+  $('modelChip').innerHTML=svg('chip',12)+'<span id="modelName">加载中…</span>';
+  $('emptyMark').innerHTML=svg('layers',26);
+  $('callBtn').innerHTML=svg('phone',14)+'<span class="call-label">语音通话</span>';
+  $('callOrb').innerHTML=svg('mic',34);
+  $('callMuteBtn').innerHTML=svg('micOff',13)+'<span>静音</span>';
+  $('callTestBtn').innerHTML=svg('speaker',13)+'<span>试听</span>';
+  $('callInterruptBtn').innerHTML=svg('stop',13)+'<span>打断</span>';
+  $('callHangupBtn').innerHTML=svg('phoneOff',13)+'<span>挂断</span>';
+  $('callMinBtn').innerHTML=svg('chev',14);
+  $('quickDocs').innerHTML=svg('docs',15)+'<span>导入文档</span>';
+  $('quickSearch').innerHTML=svg('search',15)+'<span>语义检索</span>';
+  $('quickUpload').innerHTML=svg('plus',15)+'<span>上传文件</span>';
+  $('quickDocs').onclick=()=>go('docs');
+  $('quickSearch').onclick=()=>go('search');
+  $('quickUpload').onclick=()=>$('fileInput').click();
+  $('modelChip').title='点击查看引擎状态';
+}
+function go(view){
+  if(!VIEWS[view]) return;
+  closeDrawer();
+  currentView=view;
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  $('view-'+view).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(b=>
+    b.classList.toggle('active',b.dataset.view===view));
+  $('crumb').textContent=VIEWS[view].crumb;
+  $('settingsPop').classList.remove('open');
+  $('kbMenu').classList.remove('open');
+  $('guidePop').classList.remove('open');
+  if(view==='collections') loadCollections();
+  if(view==='docs'){ loadDocs(); loadJobs(); }
+  if(view==='models'){ loadModels(); loadVoice(); }
+  if(view==='memories') loadMemories();
+  if(view==='endpoints') loadEndpoints();
+  if(view==='search') renderSearchScope();
+}
+function newChat(){
+  currentConv=null; $('thread').innerHTML='';
+  $('view-chat').classList.add('centered');
+  document.querySelectorAll('.conv').forEach(c=>c.classList.remove('active'));
+  go('chat'); $('q').focus();
+}
+
+/* ---------------- status / kb selector ---------------- */
+async function refreshStatus(){
+  try{
+    const s=await api('/api/status'); lastStatus=s;
+    const e=s.engine, st=s.stats;
+    $('modelName').textContent=e.gen_model_name||'未配置模型';
+    $('modelChip').title='生成模型：'+(e.gen_model_name||'-')+'\n向量模式：'+(MODE_LABEL[s.mode]||s.mode);
+    const online=e.gen_ready&&e.emb_ready;
+    $('footDot').className=online?'dot-ok':'dot-off';
+    $('footText').textContent=(online?'本地引擎在线':'部分服务离线')+' · '+
+      st.collections+' 库 / '+st.documents+' 文档 · v'+(s.version||'');
+    const net=s.network;
+    if(net&&$('netNote')) $('netNote').textContent=net.lan_mode
+      ? ('局域网模式（'+net.host+'）· '+(net.auth?'已开启访问密码':'未设访问密码，注意内网风险')+
+         ' · '+(net.https?'HTTPS :'+net.https_port+' 已开启，语音可用':'HTTPS 未开启，手机语音需 HTTPS')+
+         ' · 换 Wi-Fi 自动重签证书，手机无需重装 CA')
+      : '默认仅监听 127.0.0.1，数据不出本机。';
+    const la=$('lanAddr');
+    if(la){
+      const ips=(net&&net.lan_ips)||[];
+      const main=ips.find(x=>/^\d{1,3}(\.\d{1,3}){3}$/.test(String(x||'')))||'';
+      const wp=(s.ports&&s.ports.web)||7860, hp=(net&&net.https_port)||7861;
+      if(net&&net.lan_mode&&main){
+        la.style.display='block';
+        la.innerHTML=(net.https
+            ? '<b>手机语音通话请用 <a href="https://'+main+':'+hp+'" target="_blank" rel="noopener">https://'+main+':'+hp+'</a></b>'+
+              ' · 备用/装 CA 根 <a href="http://'+main+':'+wp+'" target="_blank" rel="noopener">http://'+main+':'+wp+'</a>'
+            : '手机页面 <a href="http://'+main+':'+wp+'" target="_blank" rel="noopener">http://'+main+':'+wp+'</a>（未开 HTTPS，语音不可用）')+
+          '<br><span style="color:var(--muted)">HTTP 明文地址拿不到麦克风权限；换 Wi-Fi 后 IP 会变，这里自动更新，CA 根只需装一次</span>';
+      }else{ la.style.display='none'; la.innerHTML=''; }
+    }
+    const rows=[
+      ['引擎二进制',e.server_binary?'已就绪':'缺失',e.server_binary],
+      ['生成服务 · 8080',e.gen_ready?'在线':'离线',e.gen_ready],
+      ['向量服务 · 8081',e.emb_ready?'在线':'离线',e.emb_ready],
+      ['向量模式',MODE_LABEL[s.mode]||s.mode,s.mode==='llama-server'],
+      ['知识库 / 文档 / 片段',st.collections+' / '+st.documents+' / '+st.chunks,true],
+      ['向量 / 模型 / 会话',st.vectors+' / '+st.models+' / '+st.conversations,true],
+      ['切分窗口 / 重叠',s.limits.chunk+' / '+s.limits.overlap+' 字符',true],
+      ['默认召回条数',String(s.limits.top_k)+' 条',true],
+      ['检索方式',(s.retrieval&&s.retrieval.hybrid)?'FTS5 字面 + 向量':'仅向量',true],
+      ['本地语音识别 ASR',(s.voice&&s.voice.asr_ready)?'模型已就绪':'模型缺失',
+        !!(s.voice&&s.voice.asr_ready)],
+      ['本地语音合成 TTS',(s.voice&&s.voice.tts_ready)?'模型已就绪':'模型缺失',
+        !!(s.voice&&s.voice.tts_ready)]
+    ];
+    const rt=s.retrieval||{};
+    const swHtml=(rt.fts_available===undefined)?'':
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">'+
+      '<label class="voice-opt"><input type="checkbox" id="hybridSw"'+
+        (rt.hybrid?' checked':'')+(rt.fts_available?'':' disabled')+
+        '> 混合检索（FTS5 字面 + 向量语义）</label>'+
+      '<div style="margin-top:6px;color:var(--muted);font-size:11px;line-height:1.6">'+
+        '融合权重 向量 '+(1-(rt.fts_weight||0.4)).toFixed(1)+
+        ' / 字面 '+(rt.fts_weight||0.4).toFixed(1)+
+        '；关闭后仅用向量。切换即时生效，重启后回到启动默认值。'+
+        (rt.fts_available?'':'（当前 SQLite 不支持 FTS5 trigram，已禁用）')+
+      '</div></div>';
+    const lc=s.location||{};
+    const locHtml='<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">'+
+      '<div style="font-size:12px;font-weight:600;margin-bottom:6px">所在地城市（天气等本地问题默认查这里）</div>'+
+      '<div style="display:flex;gap:6px;align-items:center">'+
+        '<input id="cityInput" type="text" maxlength="24" value="'+esc(lc.city||'')+'" '+
+          'placeholder="留空 = 按公网出口 IP 自动定位" '+
+          'style="flex:1;min-width:0;padding:6px 8px;border:1px solid var(--line);'+
+          'border-radius:6px;background:transparent;color:inherit;font-size:12px">'+
+        '<button id="citySave" class="btn ghost" style="padding:6px 12px;font-size:12px">保存</button>'+
+      '</div>'+
+      '<div style="margin-top:6px;color:var(--muted);font-size:11px;line-height:1.6">'+
+        (lc.configured
+          ? '当前按【'+esc(lc.city)+'】查询天气；清空则恢复自动定位。'
+          : '未设置：问天气不带城市名时会按本机公网出口 IP 自动定位，答案里会写明城市与定位方式（出口位置可能与实际所在地不符）。')+
+        ' 仅本次进程有效，重启后回到 LLAMA_KB_CITY。'+
+      '</div></div>';
+    $('settingsBody').innerHTML=rows.map(r=>
+      '<div class="status-row"><span class="lb">'+esc(r[0])+'</span>'+
+      '<span class="vl" style="color:'+(r[2]?'var(--ok)':'var(--warn)')+'">'+esc(r[1])+'</span></div>').join('')+
+      '<div style="margin-top:12px;color:var(--muted);font-size:11px">运行中的模型</div>'+
+      '<div style="margin-top:5px;font-size:11px;line-height:1.7;color:var(--muted2);word-break:break-all">'+
+        '生成 · '+esc(e.gen_model_name)+(e.gen_model_source==='live'?'':'（未启动）')+'<br>'+
+        '嵌入 · '+esc(e.emb_model_name||'-')+'</div>'+
+      '<div style="margin-top:10px;color:var(--muted);font-size:11px">本地可用生成模型</div>'+
+      '<div style="margin-top:5px">'+(e.available_gen_models||[]).map(m=>
+        '<span class="tag"'+(m.name===e.gen_model_name?' style="background:#e7f2ec;color:var(--ok)"':'')+'>'+
+        esc(m.name)+' · '+fmtSize(m.size)+'</span>').join('')+'</div>'+swHtml+locHtml;
+    if($('hybridSw')) $('hybridSw').onchange=async ev=>{
+      try{
+        const r=await post('/api/config',{hybrid:ev.target.checked});
+        toast(r.hybrid?'已开启混合检索':'已切换为纯向量检索');
+      }catch(err){ ev.target.checked=!ev.target.checked; toast('切换失败：'+err.message); }
+    };
+    if($('citySave')) $('citySave').onclick=async ()=>{
+      const v=($('cityInput').value||'').trim();
+      try{
+        const r=await post('/api/config',{city:v});
+        toast(r.city?('所在地已设为 '+r.city):'已清空所在地，改为自动定位');
+        await refreshStatus();
+      }catch(err){ toast('保存失败：'+err.message); }
+    };
+    renderKbStrip();
+  }catch(err){ $('footText').textContent='API 不可用'; }
+}
+function renderKbStrip(){
+  const kb=activeKb();
+  $('kbSelect').innerHTML=svg('layers',13)+'<span class="nm">'+
+    esc(kb?kb.name:'加载中…')+'</span>'+svg('chev',10);
+  $('kbSelect').title='当前知识库：'+(kb?kb.name:'-')+'（点击切换）';
+  $('convScope').textContent=kb?kb.name:'';
+  $('docsKbName').textContent=kb?kb.name:'-';
+  $('sScope').textContent='范围：'+(kb?kb.name:'全部');
+  $('ingestScope').innerHTML='导入到 <b>'+esc(kb?kb.name:'-')+'</b> · '+
+    (kb&&kb.n_vectors?kb.n_vectors+' 条向量':'尚无向量')+
+    (kb&&kb.status==='需重建'?' <span class="tag warn">需重建索引</span>':'');
+  $('kbStrip').innerHTML='<span>当前知识库</span><b>'+esc(kb?kb.name:'-')+'</b>'+
+    '<span>·</span><span>'+(kb?kb.n_docs:0)+' 文档</span>'+
+    (kb&&!kb.n_docs?'<button id="stripImport">去导入文档</button>':'');
+  const si=$('stripImport'); if(si) si.onclick=()=>go('docs');
+}
+function renderKbMenu(){
+  const kb=activeKb();
+  $('kbMenu').innerHTML=collections.map(c=>
+    '<button class="mi'+(c.id===(kb&&kb.id)?' cur':'')+'" data-kb="'+c.id+'">'+svg('layers',13)+
+    '<span>'+esc(c.name)+'</span><span class="tail">'+c.n_docs+' 文档</span></button>').join('')+
+    '<div class="sep"></div><button class="mi" id="kbMenuNew">'+svg('plus',13)+
+    '<span>新建知识库…</span></button>';
+  $('kbMenu').querySelectorAll('[data-kb]').forEach(b=>b.onclick=()=>
+    setActiveCollection(Number(b.dataset.kb)));
+  $('kbMenuNew').onclick=()=>{ $('kbMenu').classList.remove('open'); go('collections');
+    $('newKbName').focus(); };
+}
+async function setActiveCollection(id, silent, defer){
+  activeCollection=id;
+  try{ localStorage.setItem('kb_active',String(id)); }catch(e){}
+  $('kbMenu').classList.remove('open');
+  await loadCollections();
+  await loadConversations();
+  if(!defer){ loadDocs(); loadJobs(); }
+  if(!silent) toast('已切换到：'+(activeKb()?activeKb().name:''));
+}
+// Library card: statistics -> detail, switch the active library first.
+window.viewKbDocs=async id=>{
+  await setActiveCollection(id,true,true);
+  go('docs');
+  toast('已查看：'+(activeKb()?activeKb().name:'')+' 的文档');
+};
+function closePanels(keep){
+  ['settingsPop','kbMenu','guidePop','jobsPop'].forEach(id=>{
+    if(id!==keep) $(id).classList.remove('open');
+  });
+}
+function togglePanel(id, after){
+  return e=>{ e.stopPropagation();
+    const open=!$(id).classList.contains('open');
+    closePanels(open?id:null);
+    $(id).classList.toggle('open',open);
+    if(open && after) after();
+  };
+}
+$('kbSelect').onclick=e=>{ e.stopPropagation(); renderKbMenu();
+  togglePanel('kbMenu')(e); };
+$('settingsBtn').onclick=togglePanel('settingsPop');
+$('modelChip').onclick=togglePanel('settingsPop');
+$('guideBtn').onclick=togglePanel('guidePop',renderFlow);
+$('jobsBtn').onclick=togglePanel('jobsPop',loadJobs);
+$('guideClose').onclick=()=>$('guidePop').classList.remove('open');
+$('jobsClose').onclick=()=>$('jobsPop').classList.remove('open');
+function openJobPanel(){ closePanels('jobsPop'); $('jobsPop').classList.add('open'); loadJobs(); }
+document.addEventListener('click',e=>{
+  if(!$('settingsPop').contains(e.target)&&!$('settingsBtn').contains(e.target)&&
+     !$('modelChip').contains(e.target)) $('settingsPop').classList.remove('open');
+  if(!$('kbMenu').contains(e.target)&&!$('kbSelect').contains(e.target))
+    $('kbMenu').classList.remove('open');
+  if(!$('guidePop').contains(e.target)&&!$('guideBtn').contains(e.target))
+    $('guidePop').classList.remove('open');
+  // Keep the job panel visible while a background task is running, so users can
+  // switch views without losing progress. The close button always works.
+  const jobRunning=$('jobsBadge').classList.contains('show');
+  if(!jobRunning&&!$('jobsPop').contains(e.target)&&!$('jobsBtn').contains(e.target))
+    $('jobsPop').classList.remove('open');
+});
+/* Phone: sidebar is a drawer; desktop keeps the collapse/expand behaviour. */
+const phoneMQ=window.matchMedia('(max-width:720px)');
+const isPhone=()=>phoneMQ.matches;
+function closeDrawer(){ $('app').classList.remove('drawer-open'); }
+$('collapseBtn').onclick=()=>{
+  if(isPhone()) closeDrawer();
+  else $('app').classList.add('side-collapsed');
+};
+$('expandBtn').onclick=e=>{
+  e.stopPropagation();
+  if(isPhone()) $('app').classList.toggle('drawer-open');
+  else $('app').classList.remove('side-collapsed');
+};
+$('drawerShade').onclick=closeDrawer;
+window.addEventListener('resize',()=>{ if(!isPhone()) closeDrawer(); });
+
+/* ---------------- knowledge bases + flow ---------------- */
+async function loadCollections(){
+  const j=await api('/api/collections');
+  collections=j.items;
+  if(!collections.some(c=>c.id===activeCollection)){
+    const saved=Number(localStorage.getItem('kb_active')||0);
+    activeCollection=collections.some(c=>c.id===saved) ? saved : j.default_id;
+  }
+  const cnt=$('kbCount'); if(cnt) cnt.textContent=collections.length;
+  renderKbStrip(); renderKbMenu(); renderKbGrid(); renderFlow();
+}
+function renderKbGrid(){
+  const kb=activeKb();
+  $('kbGrid').innerHTML=collections.map(c=>
+    '<div class="kb-card'+(c.id===(kb&&kb.id)?' active':'')+'">'+
+      '<div class="top"><span class="nm" title="'+esc(c.name)+'">'+esc(c.name)+'</span>'+
+        (c.is_default?'<span class="tag">默认</span>':'')+
+        (c.id===(kb&&kb.id)?'<span class="tag ok">当前</span>':'')+
+        (c.status==='需重建'?'<span class="tag warn">需重建</span>':'')+'</div>'+
+      '<div class="ds">'+esc(c.description||'无描述')+'</div>'+
+      '<div class="stats"><span><b>'+c.n_docs+'</b> 文档</span>'+
+        '<span><b>'+c.n_chunks+'</b> 片段</span>'+
+        '<span><b>'+c.n_vectors+'</b> 向量</span></div>'+
+      '<div class="foot">创建于 '+esc(c.created_at||'-')+' · '+
+        esc(MODE_LABEL[c.modes]||c.modes||'无向量')+'</div>'+
+      '<div class="acts">'+
+        '<button class="mini" onclick="window.viewKbDocs('+c.id+')">查看文档</button>'+
+        (c.id===(kb&&kb.id)?'':'<button class="mini" onclick="window.setActive('+c.id+')">设为当前</button>')+
+        '<button class="mini" onclick="window.reindexKb('+c.id+')">重建索引</button>'+
+        (c.is_default?'':'<button class="mini" onclick="window.setDefaultKb('+c.id+')">设为默认</button>')+
+        '<button class="mini" onclick="window.renameKb('+c.id+')">重命名</button>'+
+        (c.is_default?'':'<button class="mini danger" onclick="window.delKb('+c.id+')">删除</button>')+
+      '</div></div>').join('');
+}
+window.setActive=id=>setActiveCollection(id);
+window.reindexKb=async id=>{
+  const c=collections.find(x=>x.id===id);
+  if(c && !c.n_docs){ toast('该知识库还没有文档，请先导入'); return; }
+  try{
+    const j=await post('/api/collections/reindex',{id});
+    markFlow('ops'); toast('已启动整库重建'); startJob(j.job);
+  }catch(e){ toast('失败：'+e.message); }
+};
+window.setDefaultKb=async id=>{
+  await post('/api/collections/default',{id}); toast('已设为默认知识库'); loadCollections(); refreshStatus();
+};
+window.renameKb=async id=>{
+  const c=collections.find(x=>x.id===id); if(!c) return;
+  const name=prompt('新的知识库名称',c.name); if(!name||!name.trim()) return;
+  const desc=prompt('描述（可留空）',c.description||'');
+  try{ await post('/api/collections/update',{id,name:name.trim(),description:desc===null?c.description:desc});
+    toast('已更新'); loadCollections(); }catch(e){ toast('失败：'+e.message); }
+};
+window.delKb=async id=>{
+  const c=collections.find(x=>x.id===id); if(!c) return;
+  if(!confirm('删除知识库「'+c.name+'」？其下 '+c.n_docs+' 个文档与向量会一并删除，历史会话将移到默认知识库。')) return;
+  try{
+    const r=await api('/api/collections?id='+id,{method:'DELETE'});
+    if(!r.ok) throw new Error(r.error||'删除失败');
+    toast('已删除'); await loadCollections(); loadDocs(); refreshStatus();
+  }catch(e){ toast('失败：'+e.message); }
+};
+$('createKbBtn').onclick=async()=>{
+  const name=$('newKbName').value.trim(), desc=$('newKbDesc').value.trim();
+  if(!name){ $('createKbNote').textContent='请先填写名称'; return; }
+  try{
+    const j=await post('/api/collections',{name,description:desc});
+    $('createKbNote').textContent='已创建 #'+j.id;
+    $('newKbName').value=''; $('newKbDesc').value='';
+    markFlow('kb'); toast('知识库已创建');
+    await loadCollections(); setActiveCollection(j.id); refreshStatus();
+  }catch(e){ $('createKbNote').textContent='失败：'+e.message; }
+};
+$('refreshKbs').onclick=()=>{ loadCollections(); toast('已刷新'); };
+function renderFlow(){
+  const kb=activeKb();
+  const state={
+    kb:collections.length>0,
+    doc:!!(kb&&kb.n_docs>0),
+    vec:!!(kb&&kb.n_vectors>0),
+    search:!!flowFlags.search,
+    ask:!!flowFlags.ask,
+    ops:!!flowFlags.ops
+  };
+  const done=FLOW.filter(f=>state[f.key]).length;
+  $('flowHint').textContent=done+' / '+FLOW.length+' 步';
+  $('guideFoot').textContent='当前知识库：'+(kb?kb.name:'-')+
+    ' · 点击任一步骤跳到对应功能；进度按本机浏览器记录。';
+  $('flowBar').innerHTML=FLOW.map((f,i)=>
+    (i?'<div class="flow-line"></div>':'')+
+    '<button class="flow-step '+(state[f.key]?'done':'todo')+'" data-flow="'+f.key+'">'+
+      '<span class="n">'+(state[f.key]?svg('check',12):f.n)+'</span>'+
+      '<span>'+f.label+'</span></button>').join('');
+  $('flowBar').querySelectorAll('[data-flow]').forEach(b=>b.onclick=()=>{
+    const f=FLOW.find(x=>x.key===b.dataset.flow);
+    if(f.key==='ops'){ const k=activeKb(); if(k) window.reindexKb(k.id); else go('collections'); return; }
+    go(f.view);
+  });
+  const rt=(lastStatus&&lastStatus.retrieval)||{};
+  const vw=(rt.vec_weight??0.6),fw=(rt.fts_weight??0.4);
+  const gate=(rt.relevance_gate??0.28),weak=(rt.weak_match_cutoff??0.60),exg=(rt.exact_qa_gate??0.70);
+  if($('wiringBody')) $('wiringBody').innerHTML=
+    '<div style="margin-bottom:6px">当前检索：<b style="color:var(--accent-2)">'+
+      (rt.hybrid===false?'仅向量':'混合检索（FTS5 字面 + 向量）')+
+      '</b>　·　阈值随引擎状态动态显示　·　可在「引擎状态」中即时切换</div>'+
+    '<ol style="margin:0;padding-left:16px">'+
+    [
+      '<b>检索层</b>：FTS5 trigram 字面 + embedding 向量，融合分（向量 '+vw+' / 字面 '+fw+'）只决定排序；门槛一律取命中集合里的真实最高余弦（融合排序可能把较低余弦排到第一位）。相似度百分比仅用于展示；字面无命中退回纯向量，向量不可用时由 FTS 独占。',
+      '<b>Prompt 分块</b>：system 只放逐字不变的人设、输出规则与工具声明（可复用前缀缓存）；长期记忆、联网结果、检索片段等每轮变化的内容统一放在 user 消息。',
+      '<b>分支优先级</b>：知识库精确 Q&amp;A（余弦 ≥ '+exg+'）→ 确定性时间/计算 → 实时联网 → 弱命中拦截 → 片段生成。精确条目会扫描全部命中，不只第一名；「今天展馆开放时间」这类资料问句不会被当成问当前时钟，资料语境也不会因「行情/事件」等词被误判为联网请求。',
+      '<b>命中路径</b>：弱/假命中（最高余弦低于 '+weak+'）在生成前就拦截，不把无关片段喂给模型；低于 '+gate+' 视为未命中。其余片段相关时由模型转述并标注 [1][2]，拒答或复述则重试，仍无效时强命中给原文摘录（不编造）。',
+      '<b>天气定位</b>：天气答案一律写明城市与定位方式。说了城市名就查该城市；没说则按「引擎状态 → 所在地城市」的设置，未设置时按本机公网出口 IP 自动定位（用经纬度查天气，保证数据与标注一致），并提示出口位置可能与实际所在地不符。追问来源与投诉只在本会话刚出现天气答复时才短路，不跨会话串位置；wttr.in 观测与行情数值直接交付、不经模型改写。',
+      '<b>实时优先与追问</b>：天气、股市、金价等时效问题优先于可能过期的知识库片段；「你这是哪里的天气」「你不需要定位吗」这类定位追问直接说明来源位置，不联网、不检索、不带引用。Bing 类结果会校验年份、气温与关键数值，答案与来源不符时降级为压缩引文。',
+      '<b>未命中与闲聊</b>：知识库未命中时用通用知识给出实质回答，不输出「资料中没有相关内容」；连续生成失败还会用简化提示词再试一次。纯问候直接短路；「这不对」「嗯？」这类无明确问题的短反馈给引导性回应，不交给小模型瞎猜。',
+      '<b>安全与数据一致性</b>：导入单文件与目录共用后缀 / 大小白名单，二进制内容不再被当文本入库；重复导入保持 doc_id 与 chunk_id 稳定，历史引用不会失效；Agent 工具的白名单模块经代理暴露，禁止私有属性与子模块访问，无法读取本机文件或执行系统命令。'
+    ].map(x=>'<li style="margin-bottom:5px">'+x+'</li>').join('')+'</ol>';
+}
+
+/* ---------------- conversations ---------------- */
+function refHTML(hits,id){
+  if(!hits||!hits.length) return '';
+  return '<div class="refs"><button class="ref-toggle" onclick="window.toggleRefs(\''+id+'\')">'+
+    svg('docs',12)+' 参考来源 '+hits.length+' 条</button>'+
+    '<div class="ref-list" id="'+id+'">'+hits.map((h,i)=>
+      '<div class="ref"><div class="src"><span>['+(i+1)+'] '+esc(h.doc_name)+'</span>'+
+      '<span>片段 '+h.ord+'</span><span>相似度 '+Math.round((h.score_pct??h.score)*100)+'%</span>'+
+      (h.chunk_id?'<button class="ctx-btn" onclick="window.showContext('+h.chunk_id+')">查看上下文</button>':'')+
+      '</div><div class="txt">'+esc(h.text)+'</div></div>').join('')+'</div></div>';
+}
+window.toggleRefs=id=>$(id).classList.toggle('open');
+window.showContext=async cid=>{
+  try{
+    const c=await api('/api/chunks/context?id='+cid+'&radius=1');
+    if(c.error) throw new Error(c.error);
+    $('ctxSub').textContent=c.doc_name+' · '+c.doc_path+' · 片段 #'+c.target_ord;
+    $('ctxBody').innerHTML=c.chunks.length?c.chunks.map(p=>
+      '<div class="ctx-part'+(p.ord===c.target_ord?' target':'')+'">'+
+      '<div class="ord">片段 '+p.ord+(p.ord===c.target_ord?' · 引用位置':' · 上下文')+'</div>'+
+      esc(p.text)+'</div>').join('') : '<div class="empty-box">无上下文</div>';
+    $('ctxMask').classList.add('open');
+  }catch(e){ toast('无法读取上下文：'+e.message); }
+};
+$('ctxClose').onclick=()=>$('ctxMask').classList.remove('open');
+$('ctxMask').onclick=e=>{ if(e.target===$('ctxMask')) $('ctxMask').classList.remove('open'); };
+function renderMessages(msgs){
+  $('thread').innerHTML=msgs.map(m=>m.role==='user'
+    ? '<div class="msg user"><div class="bubble">'+esc(m.content)+'</div></div>'
+    : '<div class="msg ai"><div class="ai-avatar">智</div><div class="body">'+
+      '<div class="meta">本地知识库助手 · '+esc(answerKindLabel(null,m.mode))+
+      '<button class="speak-btn" title="朗读这条回答" onclick="window.speakText(this)">'+
+      svg('speaker',12)+'朗读</button></div>'+
+      '<div class="bubble">'+esc(m.content)+'</div>'+
+      refHTML(m.hits,'refs'+m.id)+'</div></div>'+noteHTML(m.note)).join('');
+  $('view-chat').classList.toggle('centered',!msgs.length);
+  $('chatStage').scrollTop=$('chatStage').scrollHeight;
+}
+async function loadConversations(){
+  try{
+    const j=await api('/api/conversations?collection_id='+(activeCollection||0));
+    $('convList').innerHTML=j.items.length?j.items.map(c=>
+      '<div class="conv'+(c.id===currentConv?' active':'')+'" data-id="'+c.id+'">'+
+      '<span title="'+esc(c.title)+'">'+esc(c.title)+'</span>'+
+      '<button class="del" data-del="'+c.id+'" title="删除">'+svg('trash',12)+'</button></div>').join('')
+      : '<div class="conv-empty">暂无会话</div>';
+    $('convList').querySelectorAll('.conv').forEach(el=>el.onclick=async ev=>{
+      if(ev.target.closest('[data-del]')) return;
+      const id=Number(el.dataset.id);
+      const c=await api('/api/conversations?id='+id);
+      if(c.error){ toast(c.error); return; }
+      // A conversation stays bound to the library it was created in.
+      if(c.collection_id && c.collection_id!==activeCollection)
+        await setActiveCollection(c.collection_id,true);
+      currentConv=id; renderMessages(c.messages||[]);
+      document.querySelectorAll('.conv').forEach(x=>
+        x.classList.toggle('active',x.dataset.id==String(id)));
+      go('chat');
+    });
+    $('convList').querySelectorAll('[data-del]').forEach(btn=>btn.onclick=async ev=>{
+      ev.stopPropagation();
+      await api('/api/conversations?id='+btn.dataset.del,{method:'DELETE'});
+      if(Number(btn.dataset.del)===currentConv) newChat();
+      loadConversations(); refreshStatus(); toast('会话已删除');
+    });
+  }catch(err){ console.error(err); }
+}
+
+/* ---------------- chat ---------------- */
+function autoGrow(){ const t=$('q'); t.style.height='auto';
+  t.style.height=Math.min(t.scrollHeight,150)+'px'; }
+$('q').addEventListener('input',autoGrow);
+$('q').addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){ e.preventDefault(); send(); }
+});
+$('sendBtn').onclick=()=>send();
+async function send(){
+  const q=$('q').value.trim(); if(!q||busy) return;
+  busy=true; $('sendBtn').disabled=true;
+  $('view-chat').classList.remove('centered');
+  $('thread').insertAdjacentHTML('beforeend',
+    '<div class="msg user"><div class="bubble">'+esc(q)+'</div></div>'+
+    '<div class="msg ai" id="pending"><div class="ai-avatar">智</div><div class="body">'+
+    '<div class="typing"><span class="dots"><i></i><i></i><i></i></span> 正在检索「'+
+    esc(activeKb()?activeKb().name:'知识库')+'」并生成回答…</div></div></div>');
+  $('q').value=''; autoGrow(); $('chatStage').scrollTop=$('chatStage').scrollHeight;
+  try{
+    const j=await post('/api/chat',{query:q,conversation_id:currentConv,mode:'ask',
+      collection_id:kbScope(false)});
+    markFlow('ask');
+    if(!currentConv){
+      currentConv=j.conversation_id;
+      await loadConversations();
+      document.querySelectorAll('.conv').forEach(x=>
+        x.classList.toggle('active',x.dataset.id==String(currentConv)));
+    }
+    const p=$('pending');
+    if(p){
+      p.outerHTML='<div class="msg ai"><div class="ai-avatar">智</div><div class="body">'+
+        '<div class="meta">本地知识库助手 · '+esc(answerKindLabel(j.answer_kind,j.mode))+
+        '<button class="speak-btn" title="朗读这条回答" onclick="window.speakText(this)">'+
+        svg('speaker',12)+'朗读</button></div>'+
+        '<div class="bubble">'+esc(j.answer||'（无生成结果）')+'</div>'+
+        refHTML(j.hits,'refs-live-'+(++refSeq))+'</div></div>'+noteHTML(j.note);
+    }
+    refreshStatus();
+  }catch(err){
+    const p=$('pending');
+    if(p) p.innerHTML='<div class="ai-avatar">!</div><div class="body">'+
+      '<div class="bubble" style="color:var(--warn)">请求失败：'+esc(err.message)+'</div></div>';
+  }finally{
+    busy=false; $('sendBtn').disabled=false; $('q').focus();
+    $('chatStage').scrollTop=$('chatStage').scrollHeight;
+  }
+}
+
+/* ---------------- local voice: ASR + TTS ---------------- */
+let micRec=null, voiceAudio=null, voiceBtn=null, micTimer=null;
+function encodeWav(samples,rate){
+  const buf=new ArrayBuffer(44+samples.length*2), v=new DataView(buf);
+  const put=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)); };
+  put(0,'RIFF'); v.setUint32(4,36+samples.length*2,true); put(8,'WAVE'); put(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true);
+  v.setUint16(32,2,true); v.setUint16(34,16,true);
+  put(36,'data'); v.setUint32(40,samples.length*2,true);
+  let o=44;
+  for(let i=0;i<samples.length;i++,o+=2){
+    const s=Math.max(-1,Math.min(1,samples[i]));
+    v.setInt16(o,s<0?s*32768:s*32767,true);
+  }
+  return new Blob([buf],{type:'audio/wav'});
+}
+/* Browsers only expose getUserMedia in a secure context: a phone opening
+   http://192.168.x.x:7860 is not secure. A 2.6 s toast disappears before the
+   user can act, so show a PERSISTENT bottom banner with a one-tap HTTPS link
+   instead. This is the #1 cause of "voice call is silent on my phone": the
+   call never even opens and the reason has already faded away. */
+function secureHttpsUrl(){
+  const port=(lastStatus&&lastStatus.network&&lastStatus.network.https_port)||7861;
+  return 'https://'+(location.hostname||'localhost')+':'+port+'/';
+}
+function showSecureGuide(){
+  if(document.getElementById('kbSecureGuide')) return;
+  const host=location.hostname||'';
+  if(/^(localhost|127\.0\.0\.1|\[?::1\]?)$/.test(host)) return;
+  const https=secureHttpsUrl();
+  const ca='http://'+host+':'+(location.port||'80')+'/cert';
+  const bar=document.createElement('div');
+  bar.id='kbSecureGuide';
+  bar.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:99998;'+
+    'background:#fff8ec;border-top:1px solid #e6c9a0;box-shadow:0 -4px 20px rgba(0,0,0,.10);'+
+    'padding:9px 14px calc(9px + env(safe-area-inset-bottom));font-size:11.5px;'+
+    'color:#5a4326;line-height:1.6';
+  const link='display:inline-block;padding:5px 10px;border:1px solid #d3b183;border-radius:7px;'+
+    'background:#fff;color:#8a5a20;text-decoration:none;font-weight:600;white-space:nowrap';
+  bar.innerHTML=
+    '<div style="max-width:1000px;margin:0 auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
+      '<span style="flex:1 1 300px"><b>手机语音通话需要 HTTPS 地址</b>：当前是明文 HTTP，'+
+      '浏览器不会开放麦克风，通话无声也打不开。</span>'+
+      '<a style="'+link+'" href="'+https+'">切换到 '+https+'</a>'+
+      '<a style="'+link+'" href="'+ca+'" target="_blank" rel="noopener">安装 CA 根证书</a>'+
+      '<button id="kbSecureGuideClose" style="'+link+'">关闭</button>'+
+    '</div>'+
+    '<div style="max-width:1000px;margin:5px auto 0;color:#8a7250">'+
+      '切换端口后需重新输入访问密码；CA 根只需安装一次，换 Wi-Fi 无需重装。'+
+      '仍听不到声音：调高「媒体音量」、关闭静音键，并在通话里点「试听」。</div>';
+  (document.body||document.documentElement).appendChild(bar);
+  $('kbSecureGuideClose').onclick=()=>bar.remove();
+}
+function micGate(){
+  if(!window.isSecureContext){
+    showSecureGuide();
+    toast('当前是 HTTP 明文地址：请点页面底部提示切换到 HTTPS 后使用语音');
+    return false;
+  }
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    toast('浏览器不支持录音，请用 Chrome / Edge 打开'); return false;
+  }
+  return true;
+}
+if(!window.isSecureContext) showSecureGuide();
+async function toggleMic(){
+  if(micRec){ stopMic(true); return; }        // second click: stop + submit
+  if(busy){ toast('请等当前回答结束后再听写'); return; }
+  if(!micGate()) return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia(
+      {audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    const AC=window.AudioContext||window.webkitAudioContext;
+    const ctx=new AC({sampleRate:16000});
+    await ctx.resume();
+    const src=ctx.createMediaStreamSource(stream);
+    const proc=ctx.createScriptProcessor(4096,1,1);
+    const chunks=[];
+    proc.onaudioprocess=e=>{
+      if(micRec) chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+    };
+    src.connect(proc); proc.connect(ctx.destination);
+    micRec={stream,ctx,src,proc,chunks,live:true,busy:false,userEditing:false,lastText:''};
+    $('micBtn').classList.add('rec');
+    $('micBtn').title='正在听写… 再点一下麦克风停止并发送';
+    toast('正在听写，边说边上屏；说完再点麦克风停止并发送');
+    micTick();
+  }catch(e){ toast('无法使用麦克风：'+e.message); }
+}
+
+/* Incremental dictation: re-recognise the utterance collected so far about
+   every 1.4 s and rewrite the input box, so the words appear as you speak
+   (逐字上屏). SenseVoice is fast here (~0.15 s for 3 s of audio), so this
+   tracks the speaker without audible lag. Once the user edits the box
+   themselves we stop overwriting and keep their text for validation. */
+function micTick(){
+  if(!micRec||!micRec.live) return;
+  const m=micRec;
+  if(m.busy){ micTimer=setTimeout(micTick,1400); return; }
+  const total=m.chunks.reduce((a,c)=>a+c.length,0);
+  if(total/16000<0.6){ micTimer=setTimeout(micTick,700); return; }
+  m.busy=true;
+  (async()=>{
+    try{
+      const pcm=new Float32Array(total); let off=0;
+      m.chunks.forEach(c=>{ pcm.set(c,off); off+=c.length; });
+      const j=await asrOnce(encodeWav(pcm,16000));
+      if(micRec&&micRec.live&&j&&j.text){
+        m.lastText=j.text;
+        if(!m.userEditing){ const q=$('q'); q.value=j.text; autoGrow(); }
+      }
+    }catch(e){ /* transient error: keep listening */ }
+    m.busy=false;
+    if(micRec&&micRec.live) micTimer=setTimeout(micTick,1400);
+  })();
+}
+
+function stopMic(submit){
+  if(!micRec) return;
+  const m=micRec; micRec=null;
+  clearTimeout(micTimer); micTimer=null;
+  try{ m.proc.disconnect(); m.src.disconnect();
+    m.stream.getTracks().forEach(t=>t.stop()); m.ctx.close(); }catch(e){}
+  $('micBtn').classList.remove('rec');
+  $('micBtn').title='语音输入（点一下开始听写，再点一下停止并发送）';
+  if(!submit||!m.chunks.length) return;
+  const total=m.chunks.reduce((a,c)=>a+c.length,0);
+  if(total/16000>60){ toast('录音超过 60 秒，请说短一点'); return; }
+  const pcm=new Float32Array(total); let off=0;
+  m.chunks.forEach(c=>{ pcm.set(c,off); off+=c.length; });
+  finalizeDictation(m, encodeWav(pcm,16000));
+}
+
+/* Final recognition, then submit what the user validated in the box. */
+async function finalizeDictation(m, blob){
+  toast('识别完成，正在发送…');
+  let text=m.lastText;
+  try{
+    const j=await asrOnce(blob);
+    if(j&&j.text) text=j.text;
+  }catch(e){ /* fall back to the last partial result */ }
+  if(!m.userEditing){ const q=$('q'); q.value=text||q.value; autoGrow(); }
+  if(!(($('q').value||'').trim())){ toast('没有识别出内容，请靠近麦克风再说一次'); return; }
+  send();
+}
+
+/* One ASR round-trip without the noisy per-tick toasts. */
+async function asrOnce(blob){
+  const r=await fetch('/api/asr',{method:'POST',
+    headers:{'Content-Type':'audio/wav'},body:blob});
+  const j=await r.json();
+  if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+/* ---------- mobile-safe audio playback ----------
+   iOS Safari / mobile WebViews require HTMLMediaElement.play() to originate
+   from a real user gesture. TTS synthesis is async (0.5-30 s on CPU), so a
+   fresh `new Audio()` created afterwards is silently blocked -> "no sound".
+   Fix: ONE element created up front, unlocked inside the first gesture with a
+   50 ms silent WAV, then reused for every utterance. If a browser still
+   refuses, show a visible <audio controls> bar so one tap always works. */
+const SILENT_WAV='data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YSADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
+let sharedAudio=null, audioUnlocked=false, audioUnlocking=false,
+    activePlayAbort=null, audioFallbackEl=null;
+function getAudioEl(){
+  if(!sharedAudio){
+    sharedAudio=new Audio();
+    sharedAudio.preload='auto';
+    sharedAudio.setAttribute('playsinline','');
+    sharedAudio.setAttribute('webkit-playsinline','');
+    sharedAudio.style.cssText='position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+    (document.body||document.documentElement).appendChild(sharedAudio);
+  }
+  return sharedAudio;
+}
+function unlockAudio(){
+  // One real tap fires pointerdown + touchstart + click. Without a latch each
+  // event re-loads SILENT_WAV and calls play() again, so the requests interrupt
+  // each other (AbortError) and the delayed a.pause() can stop a REAL TTS clip
+  // that started in between -> intermittent silence on phones.
+  if(audioUnlocked||audioUnlocking) return;
+  const a=getAudioEl();
+  audioUnlocking=true;
+  audioUnlocked=true;          // optimistic; reset below only if play() fails
+  try{
+    // SILENT_WAV is already digital silence. Never set volume=0 here: on iOS
+    // volume is read-only and a pending play() Promise used to leave the
+    // shared player stuck at 0 for every later utterance.
+    a.volume=1;
+    a.src=SILENT_WAV;
+    const stillSilent=()=>a.getAttribute('src')===SILENT_WAV;
+    const p=a.play();
+    if(p&&p.then){
+      p.then(()=>{ if(stillSilent()) a.pause(); audioUnlocking=false; })
+       .catch(()=>{ audioUnlocked=false; audioUnlocking=false; });
+    }else{ if(stillSilent()) a.pause(); audioUnlocking=false; }
+  }catch(e){ audioUnlocked=false; audioUnlocking=false; }
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(AC&&!window.__kbAcUnlock){
+      const c=new AC(); window.__kbAcUnlock=c;
+      if(c.resume) c.resume().then(()=>{try{c.close();}catch(_){}}).catch(()=>{});
+    }
+  }catch(e){}
+}
+['pointerdown','touchstart','click','keydown'].forEach(ev=>
+  document.addEventListener(ev,unlockAudio,{capture:true,passive:true}));
+function abortPlayback(){
+  if(activePlayAbort){ const f=activePlayAbort; activePlayAbort=null; try{ f(); }catch(e){} }
+}
+function showAudioFallback(blob){
+  try{
+    if(audioFallbackEl){
+      try{ URL.revokeObjectURL(audioFallbackEl.querySelector('audio').src); }catch(e){}
+      audioFallbackEl.remove();
+    }
+    const box=document.createElement('div');
+    box.id='kbAudioFallback';
+    box.style.cssText='position:fixed;left:12px;right:12px;bottom:72px;z-index:99999;background:#fff;border:1px solid #cfd9d3;border-radius:12px;padding:10px 12px;box-shadow:0 8px 30px rgba(0,0,0,.18);font-size:12px;color:#1c2521';
+    const tip=document.createElement('div');
+    tip.textContent='浏览器阻止了自动播放：点下方播放键即可听到语音。若仍无声，请调高手机媒体音量并关闭静音键。';
+    tip.style.cssText='line-height:1.6;margin-bottom:8px';
+    const au=document.createElement('audio');
+    au.controls=true; au.style.cssText='width:100%;height:36px;display:block';
+    au.src=URL.createObjectURL(blob);
+    const close=document.createElement('button');
+    close.textContent='关闭';
+    close.style.cssText='margin-top:8px;border:0;background:transparent;color:#5e6b64;font-size:11.5px;cursor:pointer;padding:2px 0';
+    close.onclick=()=>{ try{ URL.revokeObjectURL(au.src); }catch(e){}
+      box.remove(); if(audioFallbackEl===box) audioFallbackEl=null; };
+    box.appendChild(tip); box.appendChild(au); box.appendChild(close);
+    document.body.appendChild(box); audioFallbackEl=box;
+    setTimeout(()=>{ if(audioFallbackEl===box) close.onclick(); },90000);
+  }catch(e){}
+}
+/* Resolves with null on success or an Error on failure. Always resolves, so
+   the voice-call loop never hangs on a blocked play(). */
+function playAudioBlob(blob,opts){
+  opts=opts||{};
+  return new Promise(resolve=>{
+    const a=getAudioEl();
+    const url=URL.createObjectURL(blob);
+    let done=false;
+    const finish=(err)=>{
+      if(done) return; done=true;
+      a.onended=a.onerror=null;
+      try{ a.pause(); }catch(e){}
+      try{ a.removeAttribute('src'); }catch(e){}
+      try{ URL.revokeObjectURL(url); }catch(e){}
+      if(activePlayAbort===finish) activePlayAbort=null;
+      if(opts.onFinish) opts.onFinish(err);
+      resolve(err||null);
+    };
+    activePlayAbort=finish;
+    if(opts.setAbort) opts.setAbort(finish);
+    a.onended=()=>finish(null);
+    a.onerror=()=>finish(new Error('音频解码或播放失败'));
+    try{ a.volume=1; a.src=url; }catch(e){ finish(e); return; }
+    let p;
+    try{ p=a.play(); }catch(e){ finish(e); return; }
+    if(p&&p.catch) p.catch(err=>{
+      showAudioFallback(blob);
+      const blocked=err&&err.name==='NotAllowedError';
+      finish(new Error(blocked
+        ? '浏览器要求先点一下屏幕才能播放，已显示播放条'
+        : ((err&&err.message)||'播放被浏览器拦截')));
+    });
+  });
+}
+async function speak(text,btn){
+  if(voiceAudio&&btn&&voiceBtn===btn){
+    abortPlayback(); voiceAudio=null; voiceBtn=null;
+    btn.classList.remove('playing'); return;
+  }
+  if(voiceAudio){ abortPlayback();
+    if(voiceBtn) voiceBtn.classList.remove('playing');
+    voiceAudio=null; voiceBtn=null; }
+  unlockAudio();
+  const t=String(text||'').trim();
+  if(!t){ toast('没有可朗读的文字'); return; }
+  if(btn) btn.classList.add('playing');
+  toast('正在用本地 TTS 合成语音…（CPU 首次约 10-30 秒）');
+  try{
+    const sp=$('ttsSpeaker');
+    const r=await fetch('/api/tts',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text:t,speaker:Number((sp&&sp.value)||0),speed:1.0})});
+    if(!r.ok){
+      let msg='HTTP '+r.status;
+      try{ const j=await r.json(); if(j.error) msg=j.error; }catch(e){}
+      throw new Error(msg);
+    }
+    const blob=await r.blob();
+    $('toast').classList.remove('show');   // synthesis finished, clear the wait hint
+    voiceAudio=getAudioEl(); voiceBtn=btn||null;
+    const err=await playAudioBlob(blob,{onFinish:()=>{
+      if(btn) btn.classList.remove('playing');
+      if(voiceAudio){ voiceAudio=null; voiceBtn=null; }
+    }});
+    if(err) toast('朗读失败：'+err.message);
+  }catch(e){ if(btn) btn.classList.remove('playing');
+    toast('朗读失败：'+(e&&e.name==='NotAllowedError'
+      ? '请先点一下屏幕再朗读' : (e&&e.message)||e)); }
+}
+window.speakText=function(btn){
+  const body=btn.closest('.body');
+  const bubble=body?body.querySelector('.bubble'):null;
+  if(bubble) speak(bubble.textContent||'',btn);
+};
+async function loadVoice(){
+  const box=$('voiceGrid'); if(!box) return;
+  try{
+    const j=await api('/api/voice/status');
+    const card=(d,label,icon)=>{
+      const ok=!!(j.runtime.ok&&d.ready);
+      const rows=[
+        ['模型',d.name],['文件',d.model_file],
+        ['体积 / 采样率',fmtSize(d.size)+' / '+d.sample_rate+' Hz'],
+        ['能力',d.languages],
+        ['运行状态',d.loaded?('已加载 · 调用 '+d.calls+' 次 · 载入 '+d.load_seconds+'s')
+                            :'按需懒加载（首次调用约 2-6 秒）']
+      ];
+      return '<div class="voice-card"><div class="vh">'+svg(icon,15)+
+        '<span>'+label+'</span><span class="right tag '+(ok?'ok':'warn')+'">'+
+        (ok?'已就绪':'未就绪')+'</span></div>'+
+        rows.map(r=>'<div class="voice-row"><span>'+esc(r[0])+
+          '</span><b>'+esc(r[1])+'</b></div>').join('')+
+        (d.error?'<div class="voice-note" style="color:var(--warn)">错误：'+
+          esc(d.error)+'</div>':'')+
+        (d.missing&&d.missing.length?'<div class="voice-note">缺少：'+
+          esc(d.missing.join('、'))+'。运行 <code>python fetch_voice_models.py</code> 补齐。</div>':'')+
+        '</div>';
+    };
+    box.innerHTML=card(j.asr,'语音识别 · ASR','mic')+
+                  card(j.tts,'语音合成 · TTS','speaker');
+    const rt=j.runtime;
+    $('voiceNote').textContent=j.note+' 运行库 sherpa-onnx '+
+      (rt.sherpa_onnx||'-')+'，'+(rt.ok?'CPU 推理可用':'运行库异常：'+rt.error)+
+      '；单段录音上限 '+j.limits.max_audio_seconds+' 秒，朗读上限 '+
+      j.limits.max_tts_chars+' 字。手机端若听不到朗读：先点一下屏幕解锁播放，'
+      +'再调高「媒体音量」并关闭静音键；iOS 建议使用 https://<内网IP>:7861。';
+    const sp=$('ttsSpeaker');
+    if(sp&&j.tts.num_speakers) sp.max=String(Math.min(200,j.tts.num_speakers-1));
+    const av=$('appVersion');
+    if(av&&lastStatus&&lastStatus.version) av.textContent=lastStatus.version;
+  }catch(e){
+    box.innerHTML='<div class="empty-box">语音状态读取失败：'+esc(e.message)+'</div>';
+  }
+}
+$('micBtn').onclick=toggleMic;
+/* While dictating, once the user edits the box we stop overwriting it so
+   their own correction survives until the stop-and-send click. */
+$('q').addEventListener('input',()=>{ if(micRec&&micRec.live) micRec.userEditing=true; });
+$('ttsTestBtn').onclick=()=>speak($('ttsTestText').value,$('ttsTestBtn'));
+$('refreshVoice').onclick=loadVoice;
+window.addEventListener('beforeunload',()=>{ stopMic(false); hangupCall(true); });
+
+/* ---------------- live voice call (VAD -> ASR -> LLM -> TTS) ---------------- */
+let callCtx=null;
+const CALL={LISTEN:'listen',RECOG:'recog',THINK:'think',SPEAK:'speak'};
+const CALL_TXT={
+  listen:['正在聆听…','说完停顿约 1 秒即可，无需按键'],
+  recog:['正在识别…','本地 SenseVoice 转写中'],
+  think:['正在思考…','本地生成模型组织回答'],
+  speak:['正在回答…','开口即可打断，直接说下一句'],
+  muted:['已静音','再点「恢复」继续聆听']
+};
+function callSet(state){
+  const c=callCtx; if(!c) return;
+  c.state=state;
+  const key=(c.muted&&state===CALL.LISTEN)?'muted':state;
+  const pair=CALL_TXT[key]||['',''];
+  const mode={listen:'listen',recog:'recog',think:'think',speak:'speak'}[state]||'';
+  const orb=$('callOrb');
+  orb.className='call-orb '+mode+((c.muted&&state===CALL.LISTEN)?' muted':'');
+  orb.innerHTML=svg(state===CALL.SPEAK?'speaker':(state===CALL.THINK?'refresh':'mic'),34);
+  $('callState').textContent=pair[0];
+  $('callHint').textContent=(state===CALL.SPEAK&&c.mobile)
+    ? '没声音点「试听」；想插话点「打断」后继续说' : pair[1];
+  $('callMeter').style.width='0%';
+}
+function callLog(role,text,pending){
+  const box=$('callLog');
+  const empty=box.querySelector('.call-empty'); if(empty) empty.remove();
+  const el=document.createElement('div');
+  el.className='call-line '+(role==='user'?'me':'ai')+(pending?' pending':'');
+  el.innerHTML='<span class="who">'+(role==='user'?'我':'助手')+'</span><span class="txt"></span>';
+  el.querySelector('.txt').textContent=text;
+  box.appendChild(el); box.scrollTop=box.scrollHeight;
+  return el;
+}
+function callUpdate(el,text,pending){
+  if(!el) return;
+  el.querySelector('.txt').textContent=text;
+  if(pending===false) el.classList.remove('pending');
+}
+async function openConversation(id){
+  try{
+    const conv=await api('/api/conversations?id='+id);
+    currentConv=id;
+    if(conv.messages) renderMessages(conv.messages);
+    await loadConversations();
+    refreshStatus();
+  }catch(e){ console.error(e); }
+}
+async function startCall(){
+  if(callCtx) return;
+  unlockAudio();          // this click is the gesture that permits later TTS playback
+  if(!micGate()) return;
+  let vs;
+  try{ vs=await api('/api/voice/status'); }
+  catch(e){ toast('无法读取语音模型状态：'+e.message); return; }
+  if(!(vs.runtime.ok&&vs.asr.ready&&vs.tts.ready)){
+    toast('本地 ASR / TTS 模型未就绪，请先运行 python fetch_voice_models.py');
+    go('models'); loadVoice(); return;
+  }
+  // 语音通话写入「当前对话」：已有会话则复用，仅在没有当前对话时才新建一个。
+  // （与文本 send() 的语义一致：首次自动建会话，之后一直写进同一个 currentConv。）
+  let convId=currentConv;
+  const reused=!!convId;
+  if(!convId){
+    try{
+      const d=new Date();
+      const title='语音通话 · '+(d.getMonth()+1)+'-'+String(d.getDate()).padStart(2,'0')+
+        ' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+      const c=await post('/api/conversations',{title:title,collection_id:kbScope(false)});
+      convId=c.id;
+    }catch(e){ toast('创建通话记录失败：'+e.message); return; }
+  }
+  callCtx={state:CALL.LISTEN,muted:false,convId:convId,turns:0,
+    stream:null,ac:null,src:null,proc:null,gain:null,
+    chunks:[],pre:[],speaking:false,silence:0,voiced:0,noise:0.004,frames:0,
+    speakNoise:0.006,bargeIn:0,
+    mobile:/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||
+      !!(window.matchMedia&&matchMedia('(pointer:coarse)').matches),
+    playing:false,playStart:0,
+    speech:{buf:'',mark:0,queue:[],loop:null,started:false},
+    audio:null,url:null,finishPlay:null,aborted:false,runToken:0,streamAbort:null};
+  currentConv=convId;
+  $('callLog').innerHTML='<div class="call-empty">通话在当前对话中进行，你说的话和助手的回答<br>'+
+    '会实时显示在这里，并同步写入聊天记录</div>';
+  $('callTurns').textContent='0 轮对话';
+  $('callKbName').textContent=(activeKb()?('· '+activeKb().name):'')+
+    (reused?' · 写入当前对话':' · 新对话');
+  $('callFoot').textContent='识别后自动回答并朗读 · 每一轮都会写入当前对话';
+  $('callMuteBtn').classList.remove('on');
+  $('callMuteBtn').innerHTML=svg('micOff',13)+'<span>静音</span>';
+  $('callMask').classList.add('open');
+  await loadConversations();
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia(
+      {audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    const AC=window.AudioContext||window.webkitAudioContext;
+    const ac=new AC({sampleRate:16000});
+    await ac.resume();
+    const src=ac.createMediaStreamSource(stream);
+    const proc=ac.createScriptProcessor(2048,1,1);
+    const gain=ac.createGain(); gain.gain.value=0;
+    proc.onaudioprocess=onCallFrame;
+    src.connect(proc); proc.connect(gain); gain.connect(ac.destination);
+    Object.assign(callCtx,{stream:stream,ac:ac,src:src,proc:proc,gain:gain});
+    callSet(CALL.LISTEN);
+    // Warm the ASR + TTS engines off the critical path: the ~3 s model load
+    // happens while the user is getting ready / starting to speak, instead of
+    // stalling the first answer's synthesis.
+    fetch('/api/voice/warm',{method:'POST'}).catch(()=>{});
+  }catch(e){
+    toast('无法使用麦克风：'+e.message);
+    hangupCall(false); return;
+  }
+}
+function onCallFrame(e){
+  const c=callCtx;
+  if(!c||c.aborted) return;
+  const d=e.inputBuffer.getChannelData(0);
+  let sum=0; for(let i=0;i<d.length;i++) sum+=d[i]*d[i];
+  const rms=Math.sqrt(sum/d.length);
+  if(c.muted){ $('callMeter').style.width='0%'; return; }
+  // --- barge-in: keep listening while the AI is speaking. If the user starts
+  // talking, stop the playback immediately and switch back to listening. The
+  // threshold is relative to the speaker->mic floor (which rises during
+  // playback) plus an absolute floor, and needs several consecutive loud
+  // frames, so the AI does not interrupt itself via speaker feedback. ---
+  if(c.state===CALL.SPEAK){
+    // Freeze the noise floor while a loud frame is present so sustained user
+    // speech does not raise its own threshold (prevents self-suppression);
+    // only track the floor during quieter frames (room / playback bleed).
+    // Phones put the speaker a few cm from the mic: the AI's own voice can
+    // easily exceed a naive threshold and cut the answer off. Adaptive floor
+    // + higher absolute floor + longer confirmation window fix that.
+    const cur=c.speakNoise||0.006;
+    // Track the floor CONTINUOUSLY. A steady loud signal is the AI's own
+    // speaker loop (or a noisy room), not a user barging in; letting the floor
+    // rise makes the threshold self-adapt instead of latching "loud" forever.
+    c.speakNoise=Math.max(0.004,cur*0.90+rms*0.10);
+    const loud=rms>Math.max(c.mobile?0.15:0.10,c.speakNoise*4.5);
+    $('callMeter').style.width=Math.min(100,Math.round(rms*420))+'%';
+    // Never in the first 1.2 s of playback (phone echo canceller convergence).
+    if(c.playing&&callNow()-(c.playStart||0)<1200){ c.bargeIn=0; return; }
+    // FULL-DUPLEX: let the user take over at any point. While the answer is
+    // still being GENERATED (the 4B model on CPU can take 20-40 s, and this
+    // was the dead window where the user's next question was simply ignored)
+    // a loud frame is the user interrupting — the mic hears no AI voice yet,
+    // so a lower threshold and fewer confirmation frames take over faster.
+    // While TTS is synthesising the first segment (nothing played yet) we
+    // still hold back, otherwise the AI's own pre-roll gets cut off. `started`
+    // flips when the first segment is synthesised.
+    const genPhase=!c.playing&&!(c.speech&&c.speech.started);
+    const synthesising=!c.playing&&!!(c.speech&&c.speech.started);
+    if(synthesising){ c.bargeIn=0; return; }   // AI about to speak: keep hands off
+    c.bargeIn=loud?(c.bargeIn||0)+1:0;
+    const thr=genPhase?(c.mobile?8:6):(c.mobile?12:8);
+    if(c.bargeIn>=thr) doInterrupt();
+    return;
+  }
+  if(c.state!==CALL.LISTEN){ $('callMeter').style.width='0%'; return; }
+  $('callMeter').style.width=Math.min(100,Math.round(rms*420))+'%';
+  c.frames++;
+  if(!c.speaking&&!c.voiced&&c.frames<40) c.noise=Math.max(0.0025,c.noise*0.9+rms*0.1);
+  const loud=rms>Math.max(0.012,c.noise*3.2);
+  const frame=new Float32Array(d);
+  if(!c.speaking){
+    c.pre.push(frame); if(c.pre.length>4) c.pre.shift();
+    c.voiced=loud?c.voiced+1:0;
+    if(c.voiced>=3){
+      c.speaking=true; c.silence=0;
+      c.chunks=c.pre.slice(); c.pre=[]; c.chunks.push(frame);
+    }
+    return;
+  }
+  c.chunks.push(frame);
+  c.silence=loud?0:c.silence+1;
+  const seconds=c.chunks.reduce((a,x)=>a+x.length,0)/16000;
+  // Endpoint faster: 5 quiet frames (~0.64 s of trailing silence, one frame
+  // is 2048/16000 = 128 ms) is close to Doubao's endpointing. 7 frames left a
+  // ~0.9 s dead pause after the user stops, which made the call feel laggy.
+  if((c.silence>=5&&seconds>=0.5)||seconds>=15) finishUtterance();
+}
+function finishUtterance(){
+  const c=callCtx;
+  if(!c||!c.speaking) return;
+  c.speaking=false; c.pre=[]; c.voiced=0; c.silence=0;
+  const parts=c.chunks; c.chunks=[];
+  const total=parts.reduce((a,x)=>a+x.length,0);
+  if(total<16000*0.35){ callSet(CALL.LISTEN); return; }
+  const pcm=new Float32Array(total); let off=0;
+  parts.forEach(x=>{ pcm.set(x,off); off+=x.length; });
+  callTurn(encodeWav(pcm,16000));
+}
+function callSplit(text){
+  const clean=String(text||'')
+    .replace(/```[\s\S]*?```/g,' ')
+    .replace(/\[\d+(?:\s*[,，]\s*\d+)*\]/g,' ')
+    .replace(/https?:\/\/\S+/g,' ')
+    .replace(/^[ \t]*#{1,6}\s*/gm,' ')
+    .replace(/^\s*(来源|参考资料|参考片段|引用)[:：].*$/gm,' ')
+    .replace(/[*_`>|#~]/g,' ')
+    .replace(/\s+/g,' ').trim();
+  if(!clean) return [];
+  // Short answer: ONE continuous synthesis. MeloTTS on this box has a large
+  // fixed per-call cost and is 3-5x real-time, so many tiny 6-char fragments
+  // are BOTH slower (each pays the fixed cost) and choppier (each restarts
+  // prosody, and on serial synthesis a multi-second dead silence sits between
+  // every phrase). A single call keeps the prosody flowing and the answer
+  // reads as one natural sentence.
+  if(clean.length<=24) return [clean];
+  // Longer answer: cut at clause boundaries into a few larger segments (first
+  // one is kept short-ish for a quicker first sound, the rest merge into one
+  // continuous tail so there are at most two seams).
+  const parts=[];
+  let i=0;
+  while(i<clean.length && parts.length<2){
+    const cap=parts.length===0?8:16;
+    const end=Math.min(i+cap,clean.length);
+    let take=end-i;
+    if(end<clean.length){
+      const floor=Math.max(4,Math.floor(cap*0.6));
+      const hunt=Math.min(i+cap+6,clean.length);
+      for(let j=hunt;j>i+floor;j--){
+        if(/[，,、；;。！？!?]/.test(clean[j-1])){ take=j-i; break; }
+      }
+    }
+    parts.push(clean.slice(i,i+take));
+    i+=take;
+  }
+  if(i<clean.length) parts.push(clean.slice(i));
+  return parts.slice(0,3);
+}
+function callTtsBlob(text){
+  return fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text:text,speaker:Number(($('ttsSpeaker')||{}).value||0),speed:1.3})
+  }).then(async r=>{
+    if(!r.ok){
+      let msg='HTTP '+r.status;
+      try{ const j=await r.json(); if(j.error) msg=j.error; }catch(e){}
+      throw new Error(msg);
+    }
+    return await r.blob();
+  });
+}
+function callNow(){
+  return (window.performance&&performance.now)?performance.now():Date.now();
+}
+function callPlay(blob,c,alive){
+  if(!alive()) return Promise.resolve();
+  unlockAudio();
+  return new Promise(resolve=>{
+    const a=getAudioEl();
+    c.audio=a;
+    // `playing` is only true while audio is REALLY rendering. The old code
+    // enabled barge-in as soon as the state switched to SPEAK - which is
+    // before CPU TTS has even synthesised a byte - so any room noise (or the
+    // phone's own speaker leaking into the mic) aborted the answer instantly.
+    c.playing=false; c.playStart=0; c.speakNoise=0.006;
+    const onPlaying=()=>{ c.playing=true; c.playStart=callNow(); };
+    a.addEventListener('playing',onPlaying,{once:true});
+    playAudioBlob(blob,{
+      setAbort:(f)=>{ c.finishPlay=()=>{ f(); }; },
+      onFinish:(err)=>{
+        a.removeEventListener('playing',onPlaying);
+        c.playing=false; c.playStart=0;
+        if(err && alive()) toast('朗读失败：'+err.message);
+        if(c.audio===a){ c.audio=null; c.url=null; }
+        c.finishPlay=null;
+        resolve();
+      }
+    });
+  });
+}
+async function callSpeak(text,alive){
+  const c=callCtx;
+  const parts=callSplit(text);
+  if(!parts.length) return;
+  let pending=callTtsBlob(parts[0]); pending.catch(()=>{});
+  for(let i=0;i<parts.length;i++){
+    if(!alive()) return;
+    let blob;
+    try{ blob=await pending; }
+    catch(e){ if(alive()) toast('朗读失败：'+e.message); return; }
+    if(!alive()) return;
+    if(i+1<parts.length){ pending=callTtsBlob(parts[i+1]); pending.catch(()=>{}); }
+    await callPlay(blob,c,alive);
+  }
+}
+function stopCallPlayback(){
+  const c=callCtx; if(!c) return;
+  c.playing=false; c.playStart=0;
+  if(c.finishPlay){ try{ c.finishPlay(); }catch(e){} c.finishPlay=null; }
+  if(c.audio){ try{ c.audio.pause(); }catch(e){} c.audio=null; }
+  abortPlayback();
+  voiceAudio=null; voiceBtn=null;
+}
+// Streaming synthesis: as answer tokens arrive we drain complete chunks into a
+// TTS queue and play them while the generator is still producing the rest, so
+// the first words are heard long before the full answer exists.
+/* The SSE stream has two shapes:
+ *   - generator path: meta -> delta* -> final   (incremental, start speaking early)
+ *   - every shortcut path (exact Q&A / greeting / deterministic / weather /
+ *     no-hit general answer): meta -> done -> final with the WHOLE answer.
+ * The old caller only listened to `delta`, so on a phone asking a KB question
+ * the answer was displayed but never sent to TTS -> completely silent call.
+ * Always treat `done` / `final` as authoritative and queue the full text when
+ * no incremental deltas arrived. `fullQueued` prevents double synthesis. */
+function queueFullAnswer(c,text){
+  if(!c||!c.speech||c.speech.fullQueued) return;
+  const parts=callSplit(text);
+  if(!parts.length) return;
+  c.speech.fullQueued=true;
+  parts.forEach(p=>c.speech.queue.push(p));
+}
+function streamDrain(c,alive){
+  if(!c||!c.speech) return;
+  const buf=c.speech.buf;
+  // cut at the last sentence boundary after the cursor, else fall back to a
+  // short burst (first 8 chars) so a one-line answer still starts early.
+  let cut=-1;
+  for(let i=buf.length-1;i>=c.speech.mark;i--){
+    if(/[。！？!?；;\n]/.test(buf[i])){ cut=i+1; break; }
+  }
+  if(cut<0 && buf.length-c.speech.mark>=8) cut=c.speech.mark+8;
+  if(cut>c.speech.mark){
+    const chunk=callSplit(buf.slice(c.speech.mark,cut)).join('');
+    if(chunk) c.speech.queue.push(chunk);
+    c.speech.mark=cut;
+    startSynthLoop(c,alive);
+  }
+}
+function startSynthLoop(c,alive){
+  if(!c||!c.speech) return Promise.resolve();
+  if(c.speech.loop) return c.speech.loop;
+  // Pipelined synthesis. The old code synthesised one segment, played it, then
+  // synthesised the next - on a CPU-bound MeloTTS (3-5x real-time) that put a
+  // 6-8 s silence between every phrase, which is what made the answer sound
+  // choppy / unnatural. Here we keep up to CONCURRENT segments synthesising in
+  // parallel (in text order) and play each the moment it is ready, so the
+  // answer flows continuously with no inter-segment gap.
+  const CONCURRENT=2;
+  c.speech.loop=(async()=>{
+    const pending=[];   // resolved fragments, in play order
+    let head=0;
+    const pump=()=>{
+      while(pending.length-head<CONCURRENT && c.speech.queue.length){
+        const text=c.speech.queue.shift();
+        if(!c.speech.started) c.speech.started=true;   // first segment synthesising
+        pending.push(callTtsBlob(text).then(b=>({b})).catch(e=>({e})));
+      }
+    };
+    while(alive()){
+      pump();
+      if(head>=pending.length){
+        if(c.speech.done && !c.speech.queue.length) break;
+        if(!c.speech.queue.length){ await new Promise(r=>setTimeout(r,60)); continue; }
+        continue;
+      }
+      const r=await pending[head]; head++;
+      if(!alive()) break;
+      if(r.e){ if(alive()) toast('朗读失败：'+r.e.message); continue; }
+      c.speech.synth=(c.speech.synth||0)+1;
+      await callPlay(r.b,c,alive);
+    }
+  })().finally(()=>{ c.speech.loop=null; });
+  return c.speech.loop;
+}
+async function callTurn(blob){
+  const c=callCtx;
+  if(!c||c.aborted) return;
+  const token=++c.runToken;
+  const alive=()=>callCtx===c&&!c.aborted&&c.runToken===token;
+  callSet(CALL.RECOG);
+  const line=callLog('user','正在识别…',true);
+  try{
+    const r=await fetch('/api/asr',{method:'POST',
+      headers:{'Content-Type':'audio/wav'},body:blob});
+    const j=await r.json();
+    if(!alive()) return;
+    if(!r.ok||j.error) throw new Error(j.error||('HTTP '+r.status));
+    if(!j.text){
+      callUpdate(line,'（没听清，请再说一次）',true);
+      callSet(CALL.LISTEN); return;
+    }
+    callUpdate(line,j.text,false);
+    callSet(CALL.SPEAK);
+    // Stream the answer token-by-token; the first words are synthesised and
+    // played while the rest is still being generated (faster first sound).
+    c.speech={buf:'',mark:0,queue:[],loop:null,
+      gotDelta:false,fullQueued:false,synth:0,done:false,started:false};
+    const aiLine=callLog('ai','…',true);
+    let answer='';
+    let finalData=null;
+    try{
+      c.streamAbort=new AbortController();
+      const r=await fetch('/api/chat/stream',{method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'text/event-stream'},
+        signal:c.streamAbort.signal,
+        body:JSON.stringify({query:j.text,conversation_id:c.convId,
+          mode:'ask',collection_id:kbScope(false),brief:true})});
+      if(!r.ok){
+        let msg='HTTP '+r.status;
+        try{ const e=await r.json(); if(e.error) msg=e.error; }catch(e){}
+        throw new Error(msg);
+      }
+      const reader=r.body.getReader();
+      const dec=new TextDecoder();
+      let buf='';
+      while(true){
+        const step=await reader.read();
+        if(step.done) break;
+        buf+=dec.decode(step.value,{stream:true});
+        let idx;
+        while((idx=buf.indexOf('\n'))>=0){
+          const line=buf.slice(0,idx); buf=buf.slice(idx+1);
+          if(!line.startsWith('data:')) continue;
+          const payload=line.slice(5).trim();
+          if(!payload||payload==='[DONE]') continue;
+          let ev;
+          try{ ev=JSON.parse(payload); }catch(e){ continue; }
+          if(!alive()) return;
+          if(ev.type==='delta'&&ev.delta){
+            answer+=ev.delta;
+            c.speech.buf+=ev.delta;
+            c.speech.gotDelta=true;
+            callUpdate(aiLine,answer||'…',true);
+            streamDrain(c,alive);
+          }else if(ev.type==='done'&&ev.answer){
+            // Non-streaming answers arrive here in one piece. Queue them for
+            // synthesis even though no delta was ever emitted.
+            answer=ev.answer;
+            callUpdate(aiLine,answer||'…',true);
+            if(!c.speech.gotDelta) queueFullAnswer(c,ev.answer);
+          }else if(ev.type==='error'){
+            finalData=ev;
+            answer=ev.answer||('本轮出错：'+(ev.error||'未知错误'));
+            if(!c.speech.gotDelta) queueFullAnswer(c,answer);
+            break;
+          }else if(ev.type==='final'){
+            finalData=ev;
+            if(ev.answer) answer=ev.answer;
+            break;
+          }
+        }
+        if(finalData) break;
+      }
+    }catch(e){
+      if(alive()){ callUpdate(aiLine,'本轮出错：'+e.message,false); callSet(CALL.LISTEN); return; }
+    }
+    c.streamAbort=null;                 // stream finished / was aborted
+    if(!alive()) return;
+    if(!finalData&&!answer) answer='（本轮没有回答）';
+    if(!c.speech.gotDelta && !c.speech.fullQueued && answer)
+      queueFullAnswer(c,answer);          // final-only / truncated stream
+    else if(c.speech.gotDelta)
+      streamDrain(c,alive);               // drain the remaining tail
+    c.speech.done=true;                   // no more fragments are coming
+    await startSynthLoop(c,alive);        // play everything queued
+    if(!alive()) return;
+    if(c.speech && !c.speech.synth && answer)
+      toast('本轮回答没有合成语音，请点「试听」检查手机音量');
+    answer=answer||'（本轮没有回答）';
+    callUpdate(aiLine,answer,false);
+    c.turns++;
+    $('callTurns').textContent=c.turns+' 轮对话';
+    $('callFoot').textContent='第 '+c.turns+' 轮已实时写入聊天记录 · 挂断后可在会话列表打开';
+    markFlow('ask');
+    await openConversation(c.convId);   // both messages are already persisted
+    if(!alive()) return;
+    if(alive()) callSet(CALL.LISTEN);
+  }catch(e){
+    if(alive()){ callLog('ai','本轮出错：'+e.message,true); callSet(CALL.LISTEN); }
+  }
+}
+// Browser-side test hook: inject a WAV to drive one full call turn.
+window.callSubmitWav=blob=>callTurn(blob);
+function hangupCall(silent){
+  const c=callCtx; if(!c) return;
+  c.aborted=true; c.runToken++;
+  stopCallPlayback();
+  try{
+    if(c.proc) c.proc.disconnect();
+    if(c.src) c.src.disconnect();
+    if(c.stream) c.stream.getTracks().forEach(t=>t.stop());
+    if(c.ac) c.ac.close();
+  }catch(e){}
+  callCtx=null;
+  $('callMask').classList.remove('open','min');
+  $('callMinBtn').innerHTML=svg('chev',14);
+  $('callMeter').style.width='0%';
+  if(!silent){
+    toast('通话结束，'+c.turns+' 轮对话已保存到聊天记录');
+    go('chat');
+    openConversation(c.convId);
+  }
+}
+$('callBtn').onclick=startCall;
+$('callMinBtn').onclick=()=>{
+  const m=$('callMask'), min=m.classList.toggle('min');
+  $('callMinBtn').innerHTML=svg(min?'plus':'chev',14);
+  $('callMinBtn').title=min?'展开通话面板':'最小化，查看聊天记录';
+};
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&callCtx) hangupCall(false);
+});
+$('callHangupBtn').onclick=()=>hangupCall(false);
+$('callPushBtn').onclick=()=>{
+  const c=callCtx; if(!c) return;
+  if(c.speaking) finishUtterance();
+  else if(c.state===CALL.LISTEN) toast('还没检测到说话，直接开口就行');
+};
+// Shared interrupt path: cancel the in-flight turn (playback + queued TTS)
+// and return to listening so the user can speak the next instruction.
+function doInterrupt(){
+  const c=callCtx; if(!c||c.aborted) return;
+  if(c.state!==CALL.SPEAK) return;
+  c.runToken++;
+  stopCallPlayback();
+  // Abort an in-flight /api/chat/stream so a long generation (4B on CPU) is
+  // cancelled the moment the user takes over, not at the next token.
+  if(c.streamAbort){ try{ c.streamAbort.abort(); }catch(e){} c.streamAbort=null; }
+  c.bargeIn=0;
+  c.speech={buf:'',mark:0,queue:[],loop:null,
+    gotDelta:false,fullQueued:false,synth:0,done:false,started:false};
+  callSet(CALL.LISTEN);
+  callLog('user','（打断，继续说话）',false);
+  $('callFoot').textContent='已打断，请继续说下一句';
+}
+$('callInterruptBtn').onclick=()=>{
+  const c=callCtx; if(!c) return;
+  if(c.state!==CALL.SPEAK){ toast('当前没有正在播放的回答'); return; }
+  doInterrupt();
+  toast('已打断，可以继续说话');
+};
+/* Explicit audio-path check. Uses the SAME shared player and the SAME /api/tts
+   endpoint as a real answer, so a successful test proves the server, the WAV,
+   the unlock and the phone's media volume are all fine. */
+$('callTestBtn').onclick=async()=>{
+  const c=callCtx; if(!c) return;
+  const btn=$('callTestBtn');
+  unlockAudio();
+  stopCallPlayback();
+  btn.disabled=true; btn.textContent='正在合成…';
+  try{
+    const blob=await callTtsBlob('试听音量，能听到吗');
+    btn.textContent='正在播放…';
+    const err=await playAudioBlob(blob,{});
+    toast(err?('试听失败：'+err.message)
+      :'试听完成；仍无声请调高「媒体音量」并关闭静音键');
+  }catch(e){ toast('试听失败：'+(e&&e.message||e)); }
+  finally{
+    btn.disabled=false;
+    btn.innerHTML=svg('speaker',13)+'<span>试听</span>';
+  }
+};
+$('callMuteBtn').onclick=()=>{
+  const c=callCtx; if(!c) return;
+  c.muted=!c.muted;
+  $('callMuteBtn').classList.toggle('on',c.muted);
+  $('callMuteBtn').innerHTML=svg(c.muted?'mic':'micOff',13)+
+    '<span>'+(c.muted?'恢复':'静音')+'</span>';
+  if(c.muted&&c.speaking){ c.speaking=false; c.chunks=[]; c.pre=[]; }
+  // Only refresh the label while listening; do not drag an in-flight turn
+  // (recognising / thinking / speaking) back into the listening state.
+  if(c.state===CALL.LISTEN) callSet(CALL.LISTEN);
+};
+
+/* ---------------- upload + jobs ---------------- */
+function uploadFiles(files){
+  if(!files||!files.length) return;
+  const fd=new FormData(); Array.from(files).forEach(f=>fd.append('files',f));
+  toast('正在上传 '+files.length+' 个文件到当前知识库…');
+  fetch('/api/upload?collection_id='+encodeURIComponent(activeCollection||0),
+        {method:'POST',body:fd})
+    .then(r=>r.json()).then(j=>{
+      if(j.error) throw new Error(j.error);
+      markFlow('doc'); startJob(j.job);
+      $('fileInput').value='';
+    }).catch(e=>{ toast('上传失败：'+e.message); $('fileInput').value=''; });
+}
+$('plusBtn').onclick=()=>$('fileInput').click();
+$('pickFiles').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=()=>uploadFiles($('fileInput').files);
+const composer=$('composer');
+['dragenter','dragover'].forEach(ev=>composer.addEventListener(ev,e=>{
+  e.preventDefault(); composer.classList.add('drag'); }));
+['dragleave','drop'].forEach(ev=>composer.addEventListener(ev,e=>{
+  e.preventDefault(); composer.classList.remove('drag'); }));
+composer.addEventListener('drop',e=>uploadFiles(e.dataTransfer.files));
+
+async function startJob(jid){
+  // Stay on the current page: the global job panel shows progress everywhere.
+  openJobPanel();
+  const tick=async()=>{
+    let s;
+    try{ s=await api('/api/job?id='+jid); }catch(e){ toast('查询任务失败：'+e.message); return; }
+    if(!s.done){ loadJobs(); setTimeout(tick,900); return; }
+    const r=s.result||{};
+    if(s.error) toast('任务失败：'+s.error);
+    else toast('完成：'+(r.files||0)+' 个文件 / '+(r.chunks||0)+' 个片段');
+    if(s.kind==='reindex-collection'||s.kind==='reindex-document') markFlow('vec');
+    await loadCollections(); loadDocs(); loadJobs(); refreshStatus();
+  };
+  tick();
+}
+// Single renderer shared by the document page and the global panel.
+function jobListHTML(items){
+  return items.length?items.map(x=>{
+    const st=x.error?'失败':(x.done?'完成':'进行中');
+    const r=x.result||{};
+    const sum=x.error?esc(x.error):(x.done?
+      (r.files||0)+' 文件 · '+(r.chunks||0)+' 片段 · '+(r.vectors||0)+' 向量'+(r.errors&&r.errors.length?' · '+r.errors.length+' 失败':''):
+      esc((x.logs||[]).slice(-1)[0]||''));
+    return '<div class="job" data-job="'+esc(x.id)+'">'+
+      '<div class="l1"><span class="kind">'+esc(JOB_KIND[x.kind]||x.kind)+'</span>'+
+      '<span class="nm">'+esc(x.label)+'</span>'+
+      '<span class="tag '+(x.error?'warn':(x.done?'ok':''))+'">'+st+'</span>'+
+      '<span class="tm">'+esc(x.created_at||'')+'</span></div>'+
+      '<div class="l2">'+sum+'</div>'+
+      '<div class="logs log">'+(x.logs||[]).map(esc).join('\n')+'</div></div>';
+  }).join(''):'<div class="empty-box">暂无任务</div>';
+}
+async function loadJobs(){
+  try{
+    const j=await api('/api/jobs');
+    const items=j.items||[];
+    const html=jobListHTML(items);
+    [$('jobList'),$('jobPanelList')].filter(Boolean).forEach(root=>{
+      root.innerHTML=html;
+      root.querySelectorAll('.job').forEach(el=>el.onclick=()=>el.classList.toggle('open'));
+    });
+    const running=items.filter(x=>!x.done).length;
+    const badge=$('jobsBadge');
+    if(badge){ badge.textContent=String(running); badge.classList.toggle('show',running>0); }
+    const sum=$('jobSummary');
+    if(sum) sum.textContent=running?running+' 个进行中':(items.length?items.length+' 个任务':'暂无任务');
+    if(running){ clearTimeout(jobTimer); jobTimer=setTimeout(loadJobs,1200); }
+  }catch(e){ console.error(e); }
+}
+$('refreshJobs').onclick=loadJobs;
+
+/* ---------------- search ---------------- */
+function renderSearchScope(){
+  const kb=activeKb();
+  $('sScope').textContent='范围：'+($('sAll').checked?'全部知识库':(kb?kb.name:'-'));
+}
+$('sAll').onchange=renderSearchScope;
+$('sBtn').onclick=async()=>{
+  const q=$('sQuery').value.trim(); if(!q) return;
+  $('sBtn').disabled=true; $('sNote').textContent='检索中…';
+  try{
+    const j=await post('/api/search',{query:q,top_k:Number($('sTopK').value)||5,
+      min_score:Number($('sMin').value)||null,collection_id:kbScope($('sAll').checked)});
+    markFlow('search'); renderFlow();
+    $('sCount').textContent='命中 '+(j.hits||[]).length+' 条 · 共 '+(j.candidates||0)+
+      ' 条候选 · '+(MODE_LABEL[j.mode]||j.mode||'-');
+    $('sNote').textContent=j.error||'';
+    $('sHits').innerHTML=(j.hits||[]).length?j.hits.map((h,i)=>
+      '<div class="hit"><div class="src"><span>['+(i+1)+'] '+esc(h.doc_name)+'</span>'+
+      '<span>片段 '+h.ord+'</span><span>相似度 '+Math.round((h.score_pct??h.score)*100)+'%</span>'+
+      '<button class="ctx-btn" onclick="window.showContext('+h.chunk_id+')">查看上下文</button></div>'+
+      '<div class="txt">'+esc(h.text)+'</div></div>').join('')
+      : '<div class="empty-box">没有达到阈值的片段，试试降低最低相似度或换一个知识库</div>';
+  }catch(err){ $('sNote').textContent='失败：'+err.message; }
+  finally{ $('sBtn').disabled=false; }
+};
+$('sQuery').addEventListener('keydown',e=>{ if(e.key==='Enter') $('sBtn').click(); });
+
+/* ---------------- endpoints ---------------- */
+window.copyText=t=>{
+  if(navigator.clipboard&&window.isSecureContext){
+    navigator.clipboard.writeText(t).then(()=>toast('已复制：'+t),()=>toast('复制失败'));
+  }else{
+    const ta=document.createElement('textarea');
+    ta.value=t; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    let ok=false; try{ ok=document.execCommand('copy'); }catch(e){}
+    ta.remove(); toast(ok?'已复制：'+t:'复制失败，请长按选择');
+  }
+};
+async function loadEndpoints(){
+  const j=await api('/api/endpoints');
+  $('epScope').textContent=(location.hostname==='127.0.0.1'||location.hostname==='localhost')
+    ? '本机访问' : ('局域网访问 · '+location.hostname);
+  $('svcList').innerHTML=j.services.map(s=>
+    '<div class="svc"><div><div class="nm">'+esc(s.name)+'</div>'+
+    '<div class="ds">'+esc(s.kind)+' · '+esc(s.detail)+'</div></div>'+
+    '<button class="copy" title="复制地址" onclick="copyText(\''+esc(s.url)+'\')">'+svg('copy',13)+'</button>'+
+    '<div class="st"><span class="'+(s.status==='online'?'dot-ok':'dot-off')+
+    '" style="width:6px;height:6px;border-radius:50%;display:inline-block"></span>'+
+    esc(s.status==='online'?'在线':'离线')+'</div></div>').join('');
+  $('epList').innerHTML=j.endpoints.map(e=>
+    '<div class="ep"><span class="m">'+esc(e.method)+'</span>'+
+    '<span class="p">'+esc(e.path)+'</span>'+
+    '<button class="copy" title="复制路径" onclick="copyText(\''+esc(e.path)+'\')">'+svg('copy',12)+'</button>'+
+    '<span class="d">'+esc(e.desc)+'</span></div>').join('');
+  $('epNote').textContent=j.note;
+}
+
+/* ---------------- documents ---------------- */
+async function loadDocs(){
+  const j=await api('/api/documents?collection_id='+(activeCollection||0));
+  $('docTable').innerHTML=j.items.length?'<table><tr><th>名称</th><th>类型</th><th>片段</th>'+
+    '<th>状态</th><th>路径</th><th></th></tr>'+j.items.map(d=>
+    '<tr><td>'+esc(d.name)+'</td><td>'+esc(d.kind||'')+'</td><td>'+d.n_chunks+'</td>'+
+    '<td><span class="tag '+(d.needs_reindex?'warn':'ok')+'">'+esc(d.status)+'</span></td>'+
+    '<td class="path">'+esc(d.path)+'</td>'+
+    '<td style="white-space:nowrap"><button class="mini" onclick="window.viewChunks('+d.id+')">片段</button> '+
+    '<button class="mini" onclick="window.reindexDoc('+d.id+')">重建</button> '+
+    '<button class="mini danger" onclick="window.delDoc('+d.id+')">删除</button></td></tr>').join('')+'</table>'
+    : '<div class="empty-box">当前知识库还没有文档，用上方路径导入或点击「从浏览器上传」</div>';
+}
+window.viewChunks=async id=>{
+  const j=await api('/api/chunks?doc_id='+id);
+  $('chunkCard').classList.remove('hidden');
+  $('chunkList').innerHTML=j.items.length?j.items.slice(0,30).map(c=>
+    '<div class="hit"><div class="src">片段 '+c.ord+'</div><div class="txt">'+esc(c.text)+'</div></div>').join('')
+    : '<div class="empty-box">无片段</div>';
+  $('chunkCard').scrollIntoView({behavior:'smooth',block:'nearest'});
+};
+window.reindexDoc=async id=>{
+  try{ const j=await post('/api/documents/reindex',{id});
+    toast('已启动单文档重建'); startJob(j.job); }catch(e){ toast('失败：'+e.message); }
+};
+window.delDoc=async id=>{
+  await api('/api/documents?id='+id,{method:'DELETE'});
+  loadDocs(); loadCollections(); refreshStatus(); toast('文档已删除');
+};
+$('closeChunks').onclick=()=>$('chunkCard').classList.add('hidden');
+$('refreshDocs').onclick=()=>{ loadDocs(); toast('已刷新'); };
+$('ingestBtn').onclick=async()=>{
+  const paths=lines('docPaths'); if(!paths.length){ toast('请填写至少一个路径'); return; }
+  $('ingestBtn').disabled=true;
+  try{
+    const j=await post('/api/ingest',{paths,collection_id:activeCollection||0});
+    markFlow('doc'); startJob(j.job);
+  }catch(err){ toast('失败：'+err.message); }
+  finally{ $('ingestBtn').disabled=false; }
+};
+
+/* ---------------- models ---------------- */
+async function loadModels(){
+  const j=await api('/api/models');
+  $('modelTable').innerHTML=j.items.length?'<table><tr><th>模型</th><th>架构</th>'+
+    '<th>参数量</th><th>张量</th><th>体积</th><th>状态</th><th></th></tr>'+j.items.map(m=>
+    '<tr><td>'+esc(m.name)+'<div class="hint">'+esc(m.path)+'</div></td>'+
+    '<td>'+esc(m.arch||'-')+'</td><td>'+esc(m.n_params_label||'0')+'</td>'+
+    '<td>'+(m.n_tensors||0)+'</td><td>'+fmtSize(m.size)+'</td>'+
+    '<td>'+(m.error?'<span style="color:var(--warn)">'+esc(m.error)+'</span>':'正常')+'</td>'+
+    '<td style="white-space:nowrap"><button class="mini" onclick="window.showModel('+m.id+')">详情</button> '+
+    '<button class="mini danger" onclick="window.delModel('+m.id+')">删除</button></td></tr>').join('')+'</table>'
+    : '<div class="empty-box">还没有模型档案，先扫描 GGUF</div>';
+}
+window.showModel=async id=>{
+  const m=await api('/api/models?id='+id);
+  if(m.error){ toast(m.error); return; }
+  $('modelDetail').classList.remove('hidden');
+  const s=m.summary||{};
+  const keys=Object.keys(s).filter(k=>s[k]!=null&&s[k]!=='');
+  const q=Object.entries(m.quant||{}).map(([k,v])=>
+    '<span class="tag">'+esc(k)+' × '+v.tensors+'</span>').join('');
+  const meta=Object.entries(m.metadata||{}).slice(0,60).map(([k,v])=>
+    '<div class="k">'+esc(k)+'</div><div class="v">'+esc(typeof v==='object'?JSON.stringify(v).slice(0,300):v)+'</div>').join('');
+  const tens=(m.tensors||[]).slice(0,25).map(t=>
+    '<tr><td>'+esc(t.name)+'</td><td>'+esc(t.dims)+'</td><td>'+esc(t.type)+
+    '</td><td>'+t.n_elements+'</td><td>'+fmtSize(t.bytes)+'</td></tr>').join('');
+  $('modelBody').innerHTML='<div class="kv">'+keys.map(k=>
+      '<div class="k">'+esc(k)+'</div><div class="v">'+esc(s[k])+'</div>').join('')+
+    '<div class="k">GGUF 版本 / 对齐 / 权重区</div><div class="v">v'+m.version+' / '+
+      (m.alignment||'-')+' / '+fmtSize(m.weight_bytes)+'</div></div>'+
+    '<h3 style="margin:18px 0 8px">量化类型分布</h3><div>'+(q||'无张量')+'</div>'+
+    '<h3 style="margin:18px 0 8px">元数据 KV</h3><div class="kv">'+(meta||'无')+'</div>'+
+    '<h3 style="margin:18px 0 8px">张量清单（前 25 条，共 '+(m.tensors||[]).length+'）</h3>'+
+    '<table><tr><th>名称</th><th>维度</th><th>类型</th><th>元素数</th><th>估算体积</th></tr>'+tens+'</table>';
+  $('modelDetail').scrollIntoView({behavior:'smooth',block:'nearest'});
+};
+window.delModel=async id=>{
+  await api('/api/models?id='+id,{method:'DELETE'});
+  loadModels(); refreshStatus(); toast('档案已删除');
+};
+$('closeModel').onclick=()=>$('modelDetail').classList.add('hidden');
+$('refreshModels').onclick=loadModels;
+$('scanDefault').onclick=()=>{
+  // Only the project's own model directory: the llama.cpp source tree contains
+  // ggml-vocab-* tokenizer test fixtures, not runnable models.
+  $('modelPaths').value='D:\\data\\llama_kb\\models';
+};
+$('scanBtn').onclick=async()=>{
+  const paths=lines('modelPaths'); if(!paths.length){ toast('请填写至少一个路径'); return; }
+  $('scanBtn').disabled=true; $('scanNote').textContent='解析中…';
+  try{
+    const j=await post('/api/models/scan',{paths});
+    $('scanNote').textContent='扫描 '+j.scanned+' 个，成功 '+j.ok+' 个'+
+      (j.failed.length?'，失败：'+j.failed.map(f=>f.name+' ('+f.error+')').join('; '):'');
+    loadModels(); refreshStatus(); toast('模型档案已更新');
+  }catch(err){ $('scanNote').textContent='失败: '+err.message; }
+  finally{ $('scanBtn').disabled=false; }
+};
+
+/* ---------------- long-term memory panel ---------------- */
+async function loadMemories(){
+  const j=await api('/api/memories');
+  const items=j.items||[];
+  $('memCount').textContent=items.length?'共 '+items.length+' 条':'暂无记忆';
+  $('memNote').textContent=(j.enabled?'记忆功能已开启':'记忆功能已关闭（LLAMA_KB_MEMORY=0）')+
+    ' · 权重随使用增强、长期不用衰减；重叠度高的新记忆替换旧记忆（矛盾检测）。';
+  $('memTable').innerHTML=items.length?items.map(m=>
+    '<div class="mem-item"><div class="mem-line">'+
+    '<span class="tag '+(m.kind==='preference'?'t-pref':'t-fact')+'">'+
+    (m.kind==='preference'?'偏好':'事实')+'</span>'+
+    '<span class="mem-content">'+esc(m.content)+'</span></div>'+
+    '<div class="mem-meta"><span>权重 '+Number(m.weight||0).toFixed(2)+'</span>'+
+    (m.source_conv?'<span>来自会话 #'+m.source_conv+'</span>':'')+
+    '<span>更新 '+esc(m.updated_at||'')+'</span>'+
+    '<button class="mini danger right" onclick="window.delMemory('+m.id+')">删除</button></div></div>'
+  ).join(''):'<div class="empty-box">还没有长期记忆。多聊几句「我喜欢…」「以后请…」「我叫…」这类内容，系统会自动记住。</div>';
+}
+window.delMemory=async id=>{
+  await post('/api/memories/delete',{id});
+  loadMemories(); refreshStatus(); toast('记忆已删除');
+};
+$('memRefresh').onclick=loadMemories;
+$('memClear').onclick=async()=>{
+  if(!confirm('确定清空当前知识库的全部长期记忆？此操作不可恢复。')) return;
+  const j=await post('/api/memories/clear',{});
+  loadMemories(); refreshStatus(); toast('已清空 '+j.removed+' 条记忆');
+};
+
+/* ---------------- auth / multi-user login ---------------- */
+let authState={auth_enabled:false,user:null,role:''};
+
+async function loadAuth(){
+  try{
+    const r=await fetch('/api/auth/me');
+    if(r.status===401){ authState={auth_enabled:true,user:null,role:''}; return authState; }
+    authState=await r.json();
+  }catch(e){ /* service unreachable; boot will surface the error */ }
+  return authState;
+}
+function showLogin(msg){
+  $('loginErr').textContent=msg||'';
+  $('loginFoot').textContent='账号由管理员在「用户管理」中添加；内置管理员账号与密码来自启动配置 LLAMA_KB_AUTH。';
+  $('loginMask').classList.add('open');
+}
+$('loginForm').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  $('loginBtn').disabled=true; $('loginErr').textContent='';
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({username:$('loginUser').value.trim(),
+                           password:$('loginPass').value})});
+    const j=await r.json();
+    if(!r.ok){ $('loginErr').textContent=j.error||('登录失败（'+r.status+'）'); return; }
+    $('loginMask').classList.remove('open');
+    location.reload();
+  }catch(e){ $('loginErr').textContent='登录请求失败：'+e.message; }
+  finally{ $('loginBtn').disabled=false; }
+});
+function renderUserModal(){
+  const chip=$('userChip');
+  if(authState.user){
+    chip.classList.add('show');
+    chip.innerHTML='<b>'+esc(authState.user)+'</b>'+
+      (authState.role_label?'<span class="role">'+esc(authState.role_label)+'</span>':'');
+  }else chip.classList.remove('show');
+  $('userWho').textContent=authState.user
+    ?('当前账号：'+authState.user+(authState.role_label?' · '+authState.role_label:''))
+    :'未登录（当前未启用登录）';
+  $('userAdmin').style.display=authState.role==='admin'?'block':'none';
+  if(authState.role==='admin') loadUsers();
+}
+/* RBAC：成员只读——隐藏上传/导入等管理入口（服务端同步 403 兜底） */
+function applyRoleUI(){
+  const member=authState.auth_enabled&&authState.role!=='admin';
+  ['quickDocs','quickUpload','plusBtn','pickFiles','ingestBtn']
+    .forEach(id=>{ const el=document.getElementById(id); if(el) el.style.display=member?'none':''; });
+}
+async function loadUsers(){
+  try{
+    const j=await api('/api/users');
+    const items=j.items||[];
+    $('userList').innerHTML=items.length?items.map(u=>
+      '<div class="usr-row"><span class="nm">'+esc(u.username)+'</span>'+
+      '<span class="meta">'+(u.role==='admin'?'管理员':'成员')+' · '+(u.enabled?'启用':'<span class="tag-off">停用</span>')+
+      (u.last_login_at?' · 最近登录 '+esc(u.last_login_at):'')+'</span>'+
+      '<button class="mini" onclick="window.uResetPwd('+u.id+',\''+esc(u.username)+'\')">改密</button>'+
+      '<button class="mini" onclick="window.uToggle('+u.id+','+(u.enabled?1:0)+')">'+(u.enabled?'停用':'启用')+'</button>'+
+      '<button class="mini" onclick="window.uRole('+u.id+',\''+u.role+'\')">'+(u.role==='admin'?'设为成员':'设为管理员')+'</button>'+
+      '<button class="mini danger" onclick="window.uDel('+u.id+',\''+esc(u.username)+'\')">删除</button></div>'
+    ).join(''):'<div class="empty-box">还没有其他用户，用下方表单添加。</div>';
+  }catch(e){ $('userList').innerHTML='<div class="empty-box">'+esc(e.message)+'</div>'; }
+}
+window.uResetPwd=async(id,name)=>{
+  const p=prompt('为 '+name+' 设置新密码（至少 6 位）'); if(!p) return;
+  try{ await post('/api/users/update',{id,password:p}); loadUsers(); toast('密码已修改'); }
+  catch(e){ toast(e.message); }
+};
+window.uToggle=async(id,on)=>{
+  try{ await post('/api/users/update',{id,enabled:!on}); loadUsers(); toast(on?'已停用':'已启用'); }
+  catch(e){ toast(e.message); }
+};
+window.uRole=async(id,role)=>{
+  try{ await post('/api/users/update',{id,role:role==='admin'?'user':'admin'}); loadUsers(); toast('角色已更新'); }
+  catch(e){ toast(e.message); }
+};
+window.uDel=async(id,name)=>{
+  if(!confirm('确定删除用户 '+name+'？其登录会话会一并吊销。')) return;
+  try{ await post('/api/users/delete',{id}); loadUsers(); toast('已删除'); }
+  catch(e){ toast(e.message); }
+};
+$('nuAdd').onclick=async()=>{
+  const name=$('nuName').value.trim(), pass=$('nuPass').value;
+  if(!name||!pass){ toast('请填写用户名和密码'); return; }
+  try{ await post('/api/users',{username:name,password:pass,role:$('nuRole').value});
+    $('nuName').value=''; $('nuPass').value=''; loadUsers(); toast('用户已添加'); }
+  catch(e){ toast(e.message); }
+};
+$('cpBtn').onclick=async()=>{
+  const oldP=$('cpOld').value, newP=$('cpNew').value;
+  if(!oldP||!newP){ toast('请填写原密码和新密码'); return; }
+  try{ await post('/api/auth/change-password',{old_password:oldP,new_password:newP});
+    $('cpOld').value=''; $('cpNew').value=''; toast('密码已修改，当前登录保持有效'); }
+  catch(e){ toast(e.message); }
+};
+$('logoutBtn').onclick=async()=>{
+  await fetch('/api/auth/logout',{method:'POST'});
+  location.reload();
+};
+$('userChip').onclick=()=>{ renderUserModal(); $('userMask').classList.add('open'); };
+$('userClose').onclick=()=>$('userMask').classList.remove('open');
+
+/* ---------------- boot ---------------- */
+buildNav();
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ closePanels(null); closeDrawer();
+    $('ctxMask').classList.remove('open'); $('userMask').classList.remove('open'); }
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){ e.preventDefault(); newChat(); }
+});
+(async()=>{
+  await loadAuth();
+  if(authState.auth_enabled && !authState.user){ showLogin(); return; }
+  renderUserModal();
+  applyRoleUI();
+  // Parallel boot: status is independent of the collections/conversations
+  // chain, so run it concurrently instead of adding a serial round trip.
+  const statusInit = refreshStatus();
+  await loadCollections();
+  await loadConversations();
+  await statusInit;
+  loadJobs();
+  setInterval(refreshStatus,15000);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+# ===== 大模型与二进制运行时（体积大，需单独下载） =====
+models/
+bin/
+vendor/bin/
+vendor/Scripts/
+vendor_wheels/
+downloads/
+
+# ===== 知识库数据与索引（运行产生，非源码） =====
+data/
+laws/
+
+# ===== TLS 证书与私钥（含敏感信息，绝不入库） =====
+certs/
+
+# ===== 日志与运行时状态 =====
+logs/
+*.log
+*.log.*
+*.pid
+web_server.log.err
+
+# ===== Python 缓存 =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ===== 本地配置与备份 =====
+.gen_model.txt
+.batch_progress.json
+*.bak
+*.bak_*
+*.swp
+.DS_Store
+Thumbs.db
+
+# ===== 测试产物 =====
+tests/report*.json
+tests/*.log
+tests/__pycache__/
+tests/_actsrc_*/
+tests/wheels/

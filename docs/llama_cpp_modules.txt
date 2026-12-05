@@ -1,0 +1,25 @@
+llama.cpp 源码模块与本地知识库流程笔记
+
+一、GGUF 文件结构
+GGUF 是 llama.cpp 使用的模型文件格式。文件头依次包含四字节 magic（GGUF）、版本号、张量数量、元数据键值对数量。版本号 2 和 3 是当前主流，字符串长度用 64 位无符号整数表示。元数据区之后是张量描述符，每个描述符记录名称、维度数量、各维度大小、量化类型以及数据区偏移。数据区按 general.alignment 对齐，默认 32 字节。解析 GGUF 时只需要读取头部与元数据，完全不需要把几 GB 的权重加载进内存，因此可以秒级建立模型档案。
+
+二、代码分层
+ggml 目录是张量计算层，包含计算图、内存池、量化类型和 GGUF 读写，主体用 C 编写，约 868 个文件、43 万行。src 目录是推理引擎层，包含模型加载、上下文、计算图构建、KV cache 与采样器，约 241 个文件、11.8 万行。tools 与 common 提供 server、cli、量化工具和聊天模板。转换侧由 conversion 与 gguf-py 把 HuggingFace 权重转成 GGUF。include/llama.h 是纯 C 导出的公共 API，所有上层应用都通过它接入。
+
+三、KV cache 统一接口
+src/llama-memory.h 定义 llama_memory_i 接口，包含 init_batch、init_full、init_update、seq_rm、seq_cp、state_write 等虚方法。src 目录由此派生出标准 kv-cache、iswa 滑窗、dsa、dsv4、msa、hybrid 混合以及 recurrent 循环状态等多套实现。这样设计是为了同时支持标准 Transformer、滑动窗口注意力、DeepSeek MLA 以及 Mamba/RWKV 这类混合架构，而上层 decode 流程不需要关心具体内存布局。
+
+四、计算图与后端调度
+llama-graph.h 中的 llm_graph_input_i 提供 can_reuse 判断，让输入张量可以跨 ubatch 复用，避免每一步都重建计算图，这是推理性能的关键点。src/models 目录下有 174 个模型实现文件，llama-arch.h 列出 171 个架构枚举。ggml-backend-reg.cpp 按编译宏注册 17 个硬件后端，也支持运行时动态加载后端动态库。CPU、CUDA、Metal、Vulkan、OpenCL、Hexagon 和 CANN 都走同一套调度接口。
+
+五、推理主链路
+外部调用 llama_decode 之后，batch_allocr 把输入 batch 按 KV 容量和序列切分成 ubatch，process_ubatch 调用对应模型的 build 方法生成 ggml_cgraph，graph_compute 把图交给后端执行，ggml-alloc 负责内存池复用，最后由 sampler 链把 logits 转成 token 回填到下一轮。模型加载走 mmap 懒加载，不会把权重整个读进内存。
+
+六、本地知识库业务流程
+第一步建库：每个知识库独立存放文档与向量，检索和问答都限定在当前库，避免不同项目的资料互相串扰。第二步导入：支持目录路径批量导入和浏览器上传，支持 md、txt、代码、pdf、docx、html。第三步切分：按段落窗口切分并保留重叠，单块不超过设定长度。第四步向量化：调用本机 embeddinggemma-300M 服务生成 768 维归一化向量，分批提交避免超过 server 的 ubatch 限制。第五步检索：用 numpy 做余弦相似度排序，可调 Top-K 与最低相似度阈值。第六步问答：把命中片段拼进提示词，交给本机 Qwen3 生成答案，并要求用编号标注依据来源。第七步溯源：点击引用可查看该片段在原文中的前后片段与完整路径。第八步运维：文档状态会检测向量模式是否与当前 embedding 服务一致，不一致时标记为需重建；支持单文档重建和整库重建，重建会原地替换片段以保持文档 id 稳定。
+
+七、索引一致性
+文档入库时会记录生成向量所使用的模式。若 embedding 服务从在线切换为离线降级模式，或换了 embedding 模型，旧向量与新查询向量不在同一空间，检索结果会失真。此时知识库卡片和文档列表都会显示「需重建」，执行一次整库重建即可恢复。生成模型可以随时更换，不需要重建索引，因为向量只由 embedding 模型决定。
+
+八、离线与安全边界
+三个进程都只监听 127.0.0.1：8081 提供 embedding，8080 提供生成，7860 提供 Web 界面与 HTTP API。全部数据落在本地 SQLite，不依赖任何外部服务。上传文件保存到 data/uploads，解析阶段只读源文件，不改动原始内容。全部接口用参数化 SQL 写入，文件名中的引号与特殊字符不会破坏查询。

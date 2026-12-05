@@ -1,0 +1,10 @@
+# LlamaKB Python dependencies (verified on CPython 3.13 / Windows).
+# Core vector math (also required by sherpa-onnx voice stack).
+numpy==2.5.5
+# PDF text layer extraction. OCR fallback below handles scanned pages.
+pymupdf==2.2
+# Offline Chinese OCR for scanned PDFs and standalone images.
+rapidocr-onnxruntime==1.2.3
+onnxruntime==1.32.0
+opencv-python==5.1.0.95
+pillow==13.0.0

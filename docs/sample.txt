@@ -1,0 +1,16 @@
+llama.cpp 本地知识库测试文档
+
+GGUF 文件格式
+GGUF 是 llama.cpp 使用的模型文件格式。文件头依次包含四字节 magic（GGUF）、版本号、张量数量、元数据键值对数量。版本号 2 和 3 是当前主流，字符串长度用 64 位无符号整数表示。元数据区之后是张量描述符，每个描述符记录名称、维度数量、各维度大小、量化类型和在数据区的偏移。数据区按 general.alignment 对齐，默认 32 字节。解析 GGUF 时只需要读取头部，不需要把几 GB 的权重加载进内存。
+
+KV cache 抽象
+在 src/llama-memory.h 中定义了 llama_memory_i 接口，包含 init_batch、init_full、init_update、seq_rm、seq_cp、state_write 等虚方法。src 目录下由此派生出多套实现：标准 kv-cache、iswa 滑窗、dsa、dsv4、msa、hybrid 混合以及 recurrent 循环状态。这样设计是为了同时支持标准 Transformer、滑动窗口注意力、DeepSeek MLA 和 Mamba/RWKV 这类混合架构，而上层 decode 流程不需要关心具体内存布局。
+
+计算图与后端调度
+llama-graph.h 中的 llm_graph_input_i 提供 can_reuse 判断，让输入张量可以跨 ubatch 复用，避免每一步都重建计算图。src/models 目录下有 174 个模型实现文件，llama-arch.h 中列出 171 个架构枚举。ggml 层负责真正的张量运算，ggml-backend-reg.cpp 按编译宏注册 17 个硬件后端，也支持运行时动态加载后端动态库。CPU、CUDA、Metal、Vulkan、OpenCL、Hexagon 和 CANN 都走同一套调度接口。
+
+推理主链路
+外部调用 llama_decode 之后，batch_allocr 把输入 batch 按 KV 容量和序列切分成 ubatch，process_ubatch 调用对应模型的 build 方法生成 ggml_cgraph，graph_compute 把图交给后端执行，ggml-alloc 负责内存池复用，最后由 sampler 链把 logits 转成 token 回填到下一轮。
+
+本地知识库方案
+这套知识库用两个 llama-server 进程：8081 端口加载 embeddinggemma-300M 提供 768 维向量，8080 端口加载 Qwen3-4B-Q4_K_M 负责生成答案。文档经过解析、切分、向量化后存入 SQLite，检索时用 numpy 计算余弦相似度，取前 K 个片段拼进提示词。全部数据留在本机，服务只监听 127.0.0.1。
