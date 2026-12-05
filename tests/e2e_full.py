@@ -900,6 +900,75 @@ def t_qa_chat_persist():
               "msgs=%d with_hits=%d" % (len(msgs), sum(1 for m in msgs if m.get("hits"))))
 
 
+def t_chat_attach():
+    """v2.5.57: chat uploads ride as attachments, never into a library."""
+    g = "qa_chat"
+    # 1) upload a real file via multipart -> returns an owner-scoped url
+    content = b"E2E attachment payload \xe9\x99\x84\xe4\xbb\xb6\xe6\xb5\x8b\xe8\xaf\x95\xe3\x80\x82\n"
+    boundary = "----E2EATTACH"
+    body = (
+        ("--%s\r\n" % boundary).encode()
+        + b'Content-Disposition: form-data; name="files"; filename="E2E_attach.txt"\r\n'
+        + b"Content-Type: text/plain\r\n\r\n" + content + b"\r\n"
+        + ("--%s--\r\n" % boundary).encode()
+    )
+    st, _hd, payload = req("POST", "/api/chat/attach", timeout=40, raw=body,
+                           ctype="multipart/form-data; boundary=" + boundary)
+    try:
+        o = json.loads(payload.decode("utf-8", "replace"))
+    except Exception:
+        o = {"_raw": payload.decode("utf-8", "replace")[:200]}
+    ats = o.get("attachments") if isinstance(o, dict) else []
+    check(g, "POST /api/chat/attach 受理并返回附件",
+          st == 200 and ats and str(ats[0].get("url", "")).startswith("/uploads/chat/"),
+          "status=%s atts=%s" % (st, str(ats)[:160]))
+    if not ats:
+        return
+    url = ats[0]["url"]
+    # 2) the file is downloadable by the owner, byte-identical
+    st2, _h2, payload2 = req("GET", url, timeout=20)
+    check(g, "附件可按 url 下载且内容一致",
+          st2 == 200 and payload2 == content,
+          "status=%s bytes=%d" % (st2, len(payload2)))
+    # 3) a chat message carrying the attachment round-trips
+    title = PREFIX + "attach_%d" % int(time.time())
+    st3, o3 = jreq("POST", "/api/conversations", {"title": title})
+    cid = o3.get("id") if isinstance(o3, dict) else None
+    if cid:
+        CREATED["conversations"].append(cid)
+    st4, o4 = jreq("POST", "/api/chat",
+                   {"query": "这是带附件的消息", "conversation_id": cid,
+                    "collection_id": 1, "attachments": ats}, timeout=180)
+    check(g, "POST /api/chat 携带附件受理",
+          st4 == 200 and bool(o4.get("conversation_id")),
+          "status=%s cid=%s" % (st4, o4.get("conversation_id")))
+    if cid:
+        st5, o5 = jreq("GET", "/api/conversations?id=%s" % cid)
+        msgs = o5.get("messages", []) if isinstance(o5, dict) else []
+        um = [m for m in msgs if m.get("role") == "user"]
+        check(g, "附件随消息持久化（历史可回显）",
+              any((m.get("attachments") or []) and
+                  m["attachments"][0].get("url") == url for m in um),
+              "user_msgs=%d" % len(um))
+    # 4) a foreign owner path is rejected
+    st6, _h6, _p6 = req("GET", "/uploads/chat/otheruser/%s" % url.rsplit("/", 1)[-1],
+                        timeout=20)
+    check(g, "跨用户附件路径被拒绝", st6 in (403, 404), "status=%s" % st6)
+    # 5) a forged foreign url is filtered out of the stored message
+    st7, _o7 = jreq("POST", "/api/chat",
+                    {"query": "伪造附件应被过滤", "conversation_id": cid,
+                     "collection_id": 1,
+                     "attachments": [{"url": "/uploads/chat/otheruser/xx.txt",
+                                      "name": "x", "size": 1}]}, timeout=180)
+    if cid and st7 == 200:
+        st8, o8 = jreq("GET", "/api/conversations?id=%s" % cid)
+        msgs8 = o8.get("messages", []) if isinstance(o8, dict) else []
+        last_user = [m for m in msgs8 if m.get("role") == "user"][-1]
+        check(g, "伪造跨用户附件被过滤（不入库消息）",
+              not (last_user.get("attachments") or []),
+              "atts=%s" % last_user.get("attachments"))
+
+
 # --------------------------------------------------------------------------
 # 8. SSE streaming
 # --------------------------------------------------------------------------
@@ -2524,7 +2593,7 @@ GROUPS = {
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],
     "lan": [t_lan, t_cert_pyfallback],
-    "qa": [t_qa, t_qa_session, t_qa_chat_persist],
+    "qa": [t_qa, t_qa_session, t_qa_chat_persist, t_chat_attach],
 }
 FAST = ["infra", "auth", "kb", "retrieval", "state", "ingest", "formats",
         "parse", "pdf", "ocr", "actions", "kbtools", "correctness", "security",

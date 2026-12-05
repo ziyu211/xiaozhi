@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import mimetypes
 import os
 import re
 import socket
@@ -89,6 +90,10 @@ def _cert_watcher(interval: float = 20.0) -> None:
 
 MAX_UPLOAD_BYTES = config.MAX_FILE_BYTES
 UPLOAD_DIR = config.DATA_DIR / "uploads"
+# Chat attachments live in their own tree, keyed by owner, and are NEVER
+# ingested into a library — they ride with the message and are downloadable
+# by the account that uploaded them.
+CHAT_UPLOAD_DIR = UPLOAD_DIR / "chat"
 ACCEPT_EXT = config.ALL_EXT
 
 API_ENDPOINTS = [
@@ -109,6 +114,7 @@ API_ENDPOINTS = [
     ("DELETE", "/api/collections?id=N", "删除知识库及其文档"),
     ("POST", "/api/ingest", "按路径导入到指定知识库（异步）"),
     ("POST", "/api/upload", "浏览器上传并入库（异步）"),
+    ("POST", "/api/chat/attach", "上传聊天附件（随消息保存，不入库）"),
     ("POST", "/api/documents/reindex", "单文档重建索引（异步）"),
     ("GET", "/api/documents?collection_id=N", "文档列表与索引状态"),
     ("DELETE", "/api/documents?id=N", "删除文档及其向量"),
@@ -364,6 +370,58 @@ def _save_uploads(files: list[tuple[str, bytes]]) -> list[str]:
         target.write_bytes(data)
         saved.append(str(target))
     return saved
+
+
+def _save_chat_attachments(files: list[tuple[str, bytes]],
+                           owner: str) -> list[dict]:
+    """Persist files that ride with a chat message (attachment, not ingest).
+
+    Files land in ``data/uploads/chat/<owner>/<uuid><ext>``. The uuid prefix
+    keeps names unique and stops the URL from leaking the original filename;
+    the original name is only kept in the attachment metadata. No extension
+    allowlist here on purpose — an attachment may be any file type (e.g. a
+    .zip or a photo) that the library would reject.
+    """
+    base = CHAT_UPLOAD_DIR / _safe_name(owner)
+    base.mkdir(parents=True, exist_ok=True)
+    out: list[dict] = []
+    for filename, data in files:
+        name = _safe_name(filename)
+        if not data:
+            raise ValueError("%s 是空文件" % name)
+        ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
+        key = uuid.uuid4().hex + ext
+        (base / key).write_bytes(data)
+        mime = mimetypes.guess_type(key)[0] or "application/octet-stream"
+        out.append({"name": name, "url": "/uploads/chat/%s/%s"
+                    % (_safe_name(owner), key),
+                    "size": len(data), "mime": mime})
+    return out
+
+
+def _chat_attachments_owned(attachments: object,
+                            owner: str) -> list[dict]:
+    """Filter attachment descriptors down to ones this account actually owns.
+
+    The client supplies the url list from a prior /api/chat/attach call;
+    re-check the per-owner path prefix so a forged url from another account
+    (or an absolute path) cannot be attached to someone else's message.
+    """
+    prefix = "/uploads/chat/%s/" % _safe_name(owner)
+    out: list[dict] = []
+    if not isinstance(attachments, list):
+        return out
+    for a in attachments:
+        if not isinstance(a, dict):
+            continue
+        url = str(a.get("url") or "")
+        name = str(a.get("name") or "")
+        if not url.startswith(prefix):
+            continue
+        out.append({"name": _safe_name(name), "url": url,
+                    "size": int(a.get("size") or 0),
+                    "mime": str(a.get("mime") or "")[:120]})
+    return out
 
 
 def _collection_state(mode: str, modes: str | None, n_docs: int) -> dict:
@@ -676,6 +734,32 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if u.path in ("/", "/index.html"):
                 return self._index()
+            if u.path.startswith("/uploads/chat/"):
+                # Chat attachment download: owner-scoped, so one account can
+                # never fetch another account's files.
+                rel = u.path[len("/uploads/chat/"):]
+                parts = rel.split("/")
+                if len(parts) != 2 or not parts[0] or not parts[1]:
+                    return self._json({"error": "not found"}, 404)
+                owner, fname = parts[0], parts[1]
+                if owner != _safe_name(self.user.get("u", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                if "/" in fname or "\\" in fname or fname in (".", ".."):
+                    return self._json({"error": "bad name"}, 400)
+                fp = CHAT_UPLOAD_DIR / owner / fname
+                if not fp.is_file():
+                    return self._json({"error": "not found"}, 404)
+                data = fp.read_bytes()
+                mime = mimetypes.guess_type(fname)[0] or "application/octet-stream"
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Disposition",
+                                 'inline; filename="%s"' % _safe_name(fname))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if u.path == "/api/lan":
                 try:
                     lan = _gen_cert().status()
@@ -996,6 +1080,24 @@ class Handler(BaseHTTPRequestHandler):
                 _job_log(jid, "已接收 %d 个文件，目标知识库 #%d" % (len(saved), cid))
                 return self._json({"job": jid, "files": saved,
                                    "collection_id": cid})
+            if u.path == "/api/chat/attach":
+                n = int(self.headers.get("Content-Length", "0") or 0)
+                if n <= 0:
+                    return self._json({"error": "没有收到文件"}, 400)
+                if n > MAX_UPLOAD_BYTES:
+                    return self._json({"error": "附件超过 %d MB 限制"
+                                       % (MAX_UPLOAD_BYTES // 1048576)}, 400)
+                ctype = self.headers.get("Content-Type", "")
+                if "multipart/form-data" not in ctype:
+                    return self._json({"error": "需要 multipart/form-data"}, 400)
+                files = _multipart(self.rfile.read(n), ctype)
+                if not files:
+                    return self._json({"error": "没有解析到文件"}, 400)
+                try:
+                    atts = _save_chat_attachments(files, self.user["u"])
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                return self._json({"attachments": atts})
             if u.path == "/api/asr":
                 n = int(self.headers.get("Content-Length", "0") or 0)
                 if n <= 0:
@@ -1169,7 +1271,9 @@ class Handler(BaseHTTPRequestHandler):
                 conv = store.get_conversation(conv_id) or {}
                 history = [{"role": m["role"], "content": m["content"]}
                            for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
-                store.add_message(conv_id, "user", query)
+                attachments = _chat_attachments_owned(
+                    body.get("attachments"), self.user["u"])
+                store.add_message(conv_id, "user", query, [], "", "", attachments)
                 # Chat-driven management action (v2.5.34): deterministic
                 # intent parse BEFORE the RAG pipeline, so e.g. 「加载 laws
                 # 下的法律文档到默认知识库」 starts an ingest job instead of
@@ -1238,7 +1342,9 @@ class Handler(BaseHTTPRequestHandler):
                 conv = store.get_conversation(conv_id) or {}
                 history = [{"role": m["role"], "content": m["content"]}
                            for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
-                store.add_message(conv_id, "user", query)
+                attachments = _chat_attachments_owned(
+                    body.get("attachments"), self.user["u"])
+                store.add_message(conv_id, "user", query, [], "", "", attachments)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")

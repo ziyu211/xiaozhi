@@ -248,6 +248,12 @@ def init_db() -> int:
         mcols = {r["name"] for r in con.execute("PRAGMA table_info(memory_entries)")}
         if "owner" not in mcols:
             con.execute("ALTER TABLE memory_entries ADD COLUMN owner TEXT")
+        # Chat attachments (v2.5.57): a message may carry files that ride with
+        # it instead of being ingested into a library. Stored as JSON so the
+        # history survives restarts without a separate table.
+        msgcols = {r["name"] for r in con.execute("PRAGMA table_info(messages)")}
+        if "attachments" not in msgcols:
+            con.execute("ALTER TABLE messages ADD COLUMN attachments TEXT")
         # Collection-level ownership (v2.5.53): documents/chunks inherit the
         # visibility of the collection they belong to. Existing collections
         # stay owner=NULL = SHARED on purpose — pre-multiuser corpora (the
@@ -859,26 +865,33 @@ def get_conversation(cid: int) -> dict | None:
             return None
         out = dict(row)
         msgs = [dict(r) for r in con.execute(
-            "SELECT id,role,content,hits,mode,note,created_at FROM messages "
+            "SELECT id,role,content,hits,mode,note,attachments,created_at FROM messages "
             "WHERE conv_id = ? ORDER BY id", (cid,))]
     for m in msgs:
         try:
             m["hits"] = json.loads(m["hits"]) if m.get("hits") else []
         except (ValueError, TypeError):
             m["hits"] = []
+        try:
+            m["attachments"] = (json.loads(m["attachments"])
+                                if m.get("attachments") else [])
+        except (ValueError, TypeError):
+            m["attachments"] = []
     out["messages"] = msgs
     return out
 
 
 def add_message(cid: int, role: str, content: str,
                 hits: list[dict] | None = None, mode: str = "",
-                note: str = "") -> int:
+                note: str = "",
+                attachments: list[dict] | None = None) -> int:
     with _LOCK, _conn() as con:
         cur = con.execute(
-            "INSERT INTO messages(conv_id,role,content,hits,mode,note,created_at) "
-            "VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO messages(conv_id,role,content,hits,mode,note,"
+            "attachments,created_at) VALUES(?,?,?,?,?,?,?,?)",
             (cid, role, content, json.dumps(hits or [], ensure_ascii=False),
-             mode, note, _now()),
+             mode, note, json.dumps(attachments or [], ensure_ascii=False),
+             _now()),
         )
         if role == "user":
             row = con.execute("SELECT title FROM conversations WHERE id=?", (cid,)).fetchone()

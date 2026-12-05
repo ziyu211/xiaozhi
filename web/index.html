@@ -585,6 +585,25 @@ tbody tr:hover{background:#fbfdfb}
   display:flex;align-items:center;gap:6px}
 .answer-note::before{content:"";width:4px;height:4px;border-radius:50%;background:var(--accent)}
 
+/* ---------- 聊天附件 ---------- */
+.attach-bar{display:none;flex-wrap:wrap;gap:6px;padding:0 2px 8px}
+.attach-bar.show{display:flex}
+.attach-chip{display:flex;align-items:center;gap:6px;max-width:230px;
+  background:#f4f6f4;border:1px solid var(--line-soft);border-radius:14px;
+  padding:5px 8px 5px 10px;font-size:11.5px;color:var(--text)}
+.attach-chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.attach-chip .rm{border:0;background:transparent;color:var(--muted);cursor:pointer;
+  font-size:13px;line-height:1;padding:0 2px}
+.attach-chip .rm:hover{color:var(--warn)}
+.attach-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.attach-card{display:flex;align-items:center;gap:8px;background:#fff;
+  border:1px solid var(--line-soft);border-radius:11px;padding:7px 10px;
+  font-size:11.5px;color:var(--text);text-decoration:none;max-width:280px}
+.attach-card:hover{border-color:var(--accent);color:var(--accent-2)}
+.attach-card .ic{flex:none;color:var(--accent-2);display:flex}
+.attach-card .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attach-card .sz{color:var(--muted);flex:none}
+
 @media(max-width:720px){
   .sidebar{width:180px}.scroll{padding:20px 16px 36px}.composer{width:100%}
   .kv{grid-template-columns:130px 1fr}.ep .d{display:none}
@@ -884,19 +903,21 @@ tbody tr:hover{background:#fbfdfb}
       <div class="composer-wrap">
         <div class="kb-strip" id="kbStrip"></div>
         <div class="composer" id="composer">
-          <textarea id="q" rows="1" placeholder="输入你的问题，或把文件拖进来…"></textarea>
+          <div class="attach-bar" id="attachBar"></div>
+          <textarea id="q" rows="1" placeholder="输入你的问题，或把文件拖进来作为附件…"></textarea>
           <div class="composer-actions">
-            <button class="round" id="plusBtn" title="上传文件到当前知识库" aria-label="上传文件"></button>
+            <button class="round" id="plusBtn" title="添加附件（随消息发送，不入知识库）" aria-label="添加附件"></button>
             <button class="round mic-btn" id="micBtn" title="语音输入（点一下开始听写，再点一下停止并发送）" aria-label="语音输入"></button>
             <div class="sp"></div>
             <button class="model-chip" id="modelChip" title="当前生成模型"></button>
             <button class="round send" id="sendBtn" title="发送" aria-label="发送"></button>
           </div>
         </div>
-        <div class="tip">按 <kbd>Enter</kbd> 发送，<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 点麦克风开始听写，边说边上屏，说完再点一下麦克风停止并发送 · 拖入文件可直接入库</div>
+        <div class="tip">按 <kbd>Enter</kbd> 发送，<kbd>Shift</kbd> + <kbd>Enter</kbd> 换行 · 点麦克风开始听写，边说边上屏，说完再点一下麦克风停止并发送 · 拖入文件或点 <kbd>+</kbd> 作为附件随消息发送，不会进知识库</div>
       </div>
       <input type="file" id="fileInput" class="hidden" multiple
-             accept=".bat,.bmp,.c,.cc,.cpp,.cs,.csv,.doc,.docx,.epub,.go,.h,.hpp,.htm,.html,.ini,.java,.jpeg,.jpg,.js,.json,.jsx,.log,.markdown,.md,.odp,.ods,.odt,.otp,.ots,.ott,.pdf,.png,.ppsx,.ppt,.pptx,.ps1,.py,.rs,.rst,.rtf,.sh,.sql,.tif,.tiff,.toml,.ts,.tsx,.txt,.webp,.xls,.xlsm,.xlsx,.xltm,.xltx,.xml,.yaml,.yml">>
+             accept=".bat,.bmp,.c,.cc,.cpp,.cs,.csv,.doc,.docx,.epub,.go,.h,.hpp,.htm,.html,.ini,.java,.jpeg,.jpg,.js,.json,.jsx,.log,.markdown,.md,.odp,.ods,.odt,.otp,.ots,.ott,.pdf,.png,.ppsx,.ppt,.pptx,.ps1,.py,.rs,.rst,.rtf,.sh,.sql,.tif,.tiff,.toml,.ts,.tsx,.txt,.webp,.xls,.xlsm,.xlsx,.xltm,.xltx,.xml,.yaml,.yml">
+      <input type="file" id="attachInput" class="hidden" multiple>>
     </div>
 
     <!-- ============ knowledge bases ============ -->
@@ -1039,7 +1060,7 @@ tbody tr:hover{background:#fbfdfb}
       <div class="foot"><span id="netNote">默认仅监听 127.0.0.1，数据不出本机。</span><br>
         <span id="lanAddr" style="display:none"></span>
         语音识别 / 合成均为进程内本地模型，不调用云端接口。<br>
-        run <code>switch_model.bat fast|slow</code> 切换生成模型后重启服务 · 0.0.0.0 监听所有网卡，换 Wi-Fi 自动适配证书，手机无需重装 CA · 版本 <b id="appVersion">2.5.56</b></div>
+        run <code>switch_model.bat fast|slow</code> 切换生成模型后重启服务 · 0.0.0.0 监听所有网卡，换 Wi-Fi 自动适配证书，手机无需重装 CA · 版本 <b id="appVersion">2.5.57</b></div>
     </div>
   </section>
 </div>
@@ -1163,7 +1184,9 @@ const ICON = {
   phoneOff:'<path d="M3 3l18 18M8.5 3H9l1.5 4-1.4 1"/><path d="M6.5 3A2 2 0 0 0 4.5 5.2 16 16 0 0 0 15 17.5"/>',
   micOff:'<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5 2.2M15 10V5a3 3 0 0 0-5.6-1.5M5 10a7 7 0 0 0 10.5 6M19 10a7 7 0 0 1-.5 2.5M12 17v5M8 22h8"/>',
   stop:'<rect x="6" y="6" width="12" height="12" rx="2"/>',
-  book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M20 17v3H6.5a2.5 2.5 0 0 1 0-5"/>'
+  book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4H6.5A2.5 2.5 0 0 0 4 6.5v13Z"/><path d="M20 17v3H6.5a2.5 2.5 0 0 1 0-5"/>',
+  clip:'<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>'
 };
 const svg = (name, size) => '<svg width="'+(size||15)+'" height="'+(size||15)+
   '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" '+
@@ -1247,7 +1270,7 @@ function buildNav(){
   $('jobsBtn').innerHTML=svg('tasks',16)+'<span class="tbadge" id="jobsBadge"></span>';
   $('guideClose').innerHTML=svg('close',14);
   $('jobsClose').innerHTML=svg('close',14);
-  $('plusBtn').innerHTML=svg('plus',16);
+  $('plusBtn').innerHTML=svg('clip',16);
   $('micBtn').innerHTML=svg('mic',15);
   $('sendBtn').innerHTML=svg('up',15);
   $('ctxClose').innerHTML=svg('close',15);
@@ -1289,6 +1312,7 @@ function go(view){
 }
 function newChat(){
   currentConv=null; $('thread').innerHTML='';
+  pendingAttachments=[]; renderAttachBar();
   $('view-chat').classList.add('centered');
   document.querySelectorAll('.conv').forEach(c=>c.classList.remove('active'));
   go('chat'); $('q').focus();
@@ -1636,7 +1660,8 @@ $('ctxClose').onclick=()=>$('ctxMask').classList.remove('open');
 $('ctxMask').onclick=e=>{ if(e.target===$('ctxMask')) $('ctxMask').classList.remove('open'); };
 function renderMessages(msgs){
   $('thread').innerHTML=msgs.map(m=>m.role==='user'
-    ? '<div class="msg user"><div class="bubble">'+esc(m.content)+'</div></div>'
+    ? '<div class="msg user"><div class="bubble">'+esc(m.content)+
+      attachHTML(m.attachments)+'</div></div>'
     : '<div class="msg ai"><div class="ai-avatar">智</div><div class="body">'+
       '<div class="meta">本地知识库助手 · '+esc(answerKindLabel(null,m.mode))+
       '<button class="speak-btn" title="朗读这条回答" onclick="window.speakText(this)">'+
@@ -1685,18 +1710,34 @@ $('q').addEventListener('keydown',e=>{
 });
 $('sendBtn').onclick=()=>send();
 async function send(){
-  const q=$('q').value.trim(); if(!q||busy) return;
+  const q=$('q').value.trim();
+  const hasAtt=pendingAttachments.length>0;
+  if((!q&&!hasAtt)||busy) return;
   busy=true; $('sendBtn').disabled=true;
   $('view-chat').classList.remove('centered');
+  // Upload pending attachments first so the message carries real URLs.
+  let atts=[];
+  if(hasAtt){
+    try{
+      const fd=new FormData();
+      pendingAttachments.forEach(a=>fd.append('files',a.file));
+      const up=await api('/api/chat/attach',{method:'POST',body:fd});
+      atts=up.attachments||[];
+    }catch(err){
+      busy=false; $('sendBtn').disabled=false;
+      toast('附件上传失败：'+err.message); return;
+    }
+  }
   $('thread').insertAdjacentHTML('beforeend',
-    '<div class="msg user"><div class="bubble">'+esc(q)+'</div></div>'+
+    '<div class="msg user"><div class="bubble">'+esc(q)+attachHTML(atts)+'</div></div>'+
     '<div class="msg ai" id="pending"><div class="ai-avatar">智</div><div class="body">'+
     '<div class="typing"><span class="dots"><i></i><i></i><i></i></span> 正在检索「'+
     esc(activeKb()?activeKb().name:'知识库')+'」并生成回答…</div></div></div>');
+  pendingAttachments=[]; renderAttachBar();
   $('q').value=''; autoGrow(); $('chatStage').scrollTop=$('chatStage').scrollHeight;
   try{
     const j=await post('/api/chat',{query:q,conversation_id:currentConv,mode:'ask',
-      collection_id:kbScope(false)});
+      collection_id:kbScope(false),attachments:atts});
     markFlow('ask');
     if(!currentConv){
       currentConv=j.conversation_id;
@@ -2661,7 +2702,36 @@ function uploadFiles(files){
       $('fileInput').value='';
     }).catch(e=>{ toast('上传失败：'+e.message); $('fileInput').value=''; });
 }
-$('plusBtn').onclick=()=>$('fileInput').click();
+/* ---- 聊天附件：随消息发送，不入知识库 ---- */
+let pendingAttachments=[];
+function attachHTML(atts){
+  if(!atts||!atts.length) return '';
+  return '<div class="attach-list">'+atts.map(a=>
+    '<a class="attach-card" href="'+esc(a.url)+'" target="_blank" rel="noopener" '+
+    'title="'+esc(a.name)+'"><span class="ic">'+svg('file',13)+'</span>'+
+    '<span class="nm">'+esc(a.name)+'</span><span class="sz">'+fmtSize(a.size)+
+    '</span></a>').join('')+'</div>';
+}
+function renderAttachBar(){
+  const bar=$('attachBar');
+  if(!pendingAttachments.length){ bar.classList.remove('show'); bar.innerHTML=''; return; }
+  bar.classList.add('show');
+  bar.innerHTML=pendingAttachments.map((a,i)=>
+    '<span class="attach-chip"><span class="nm">'+esc(a.name)+'</span>'+
+    '<button class="rm" data-i="'+i+'" title="移除">'+svg('close',11)+
+    '</button></span>').join('');
+  bar.querySelectorAll('.rm').forEach(b=>b.onclick=()=>{
+    pendingAttachments.splice(Number(b.dataset.i),1); renderAttachBar(); });
+}
+function addAttach(files){
+  if(!files||!files.length) return;
+  Array.from(files).forEach(f=>pendingAttachments.push(
+    {name:f.name,file:f,size:f.size}));
+  renderAttachBar();
+  $('attachInput').value='';
+}
+$('plusBtn').onclick=()=>$('attachInput').click();
+$('attachInput').onchange=()=>addAttach($('attachInput').files);
 $('pickFiles').onclick=()=>$('fileInput').click();
 $('fileInput').onchange=()=>uploadFiles($('fileInput').files);
 const composer=$('composer');
@@ -2669,7 +2739,7 @@ const composer=$('composer');
   e.preventDefault(); composer.classList.add('drag'); }));
 ['dragleave','drop'].forEach(ev=>composer.addEventListener(ev,e=>{
   e.preventDefault(); composer.classList.remove('drag'); }));
-composer.addEventListener('drop',e=>uploadFiles(e.dataTransfer.files));
+composer.addEventListener('drop',e=>addAttach(e.dataTransfer.files));
 
 async function startJob(jid){
   // Stay on the current page: the global job panel shows progress everywhere.
