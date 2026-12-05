@@ -27,7 +27,9 @@ Usage:  python gen_cert.py [--force] [--force-ca] [--ip 192.168.x.x]
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -485,6 +487,129 @@ subjectAltName = @alt
 """ % (ips[0] if ips else "127.0.0.1", "\n".join(alt))
 
 
+def _cryptography_mod():
+    """Lazy-import the cryptography toolkit; None when not installed.
+
+    Pure-Python signing is the last-resort backend: it never spawns a
+    subprocess, so it keeps working even when the host Job/sandbox blocks
+    openssl children (rc=5 with empty stderr) — the failure mode observed in
+    long-running web processes.
+    """
+    try:
+        import cryptography  # noqa: F401
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+        return x509, hashes, serialization, rsa, ExtendedKeyUsageOID, NameOID
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _py_write_key(key_path: Path, key) -> None:
+    from cryptography.hazmat.primitives import serialization
+    # TraditionalOpenSSL ("BEGIN RSA PRIVATE KEY") matches `openssl genrsa`
+    # output, so later openssl runs stay compatible with these files.
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption()))
+
+
+def _py_generate_ca(d: Path, ca_crt: Path | None = None,
+                    ca_key: Path | None = None) -> None:
+    """Pure-Python CA generation (cryptography backend), openssl-compatible.
+
+    Produces the same shape of artifacts as :func:`generate_ca`: a 10-year
+    self-signed RSA-2048 CA with CA:TRUE, keyCertSign+cRLSign and SKI.
+    ``ca_crt``/``ca_key`` default to the live store, overridable for tests
+    (overriding keeps the live trust anchor untouched).
+    """
+    mods = _cryptography_mod()
+    if mods is None:
+        raise RuntimeError("openssl 失败且未安装 cryptography，无法签发证书")
+    x509, hashes, serialization, rsa, _eku, NameOID = mods
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,
+                                         "Llama KB Local CA")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(name).issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None),
+                           critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=False, content_commitment=False,
+                key_encipherment=False, data_encipherment=False,
+                key_agreement=False, key_cert_sign=True, crl_sign=True,
+                encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(
+                x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                critical=False)
+            .sign(key, hashes.SHA256()))
+    _py_write_key(d / "ca.key", key)
+    (d / "ca.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    if ca_crt is None and ca_key is None:
+        shutil.copyfile(d / "ca.crt", CA_CRT)
+        shutil.copyfile(d / "ca.key", CA_KEY)
+
+
+def _py_issue_leaf(d: Path, ips: list[str],
+                   ca_crt: Path | None = None,
+                   ca_key: Path | None = None) -> None:
+    """Pure-Python leaf signing (cryptography backend).
+
+    Signs ONLY the leaf with the existing CA (same contract as
+    :func:`issue_leaf`): the phone's installed CA stays valid. The chain is
+    verified in-process via ``verify_directly_issued_by`` — no subprocess.
+    ``ca_crt``/``ca_key`` default to the live store, overridable for tests.
+    """
+    mods = _cryptography_mod()
+    if mods is None:
+        raise RuntimeError("openssl 失败且未安装 cryptography，无法签发证书")
+    x509, hashes, serialization, rsa, EKU, NameOID = mods
+    ca_crt = ca_crt or CA_CRT
+    ca_key = ca_key or CA_KEY
+    ca_cert = x509.load_pem_x509_certificate(ca_crt.read_bytes())
+    ca_priv = serialization.load_pem_private_key(ca_key.read_bytes(),
+                                                 password=None)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cn = ips[0] if ips else "127.0.0.1"
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    sans: list = [x509.DNSName("localhost"), x509.DNSName("llamakb.local"),
+                  x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+    sans += [x509.IPAddress(ipaddress.ip_address(ip))
+             for ip in ips if ip not in ("127.0.0.1",)]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder()
+            .subject_name(name).issuer_name(ca_cert.subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=365))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None),
+                           critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, content_commitment=False,
+                key_encipherment=True, data_encipherment=False,
+                key_agreement=False, key_cert_sign=False, crl_sign=False,
+                encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([EKU.SERVER_AUTH]),
+                           critical=False)
+            .add_extension(x509.SubjectAlternativeName(sans), critical=False)
+            .sign(ca_priv, hashes.SHA256()))
+    # In-process chain check: equivalent of `openssl verify -CAfile`.
+    cert.verify_directly_issued_by(ca_cert)
+    (d / "leaf.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    _py_write_key(d / "leaf.key", key)
+    if (ca_crt or CA_CRT) is CA_CRT:
+        shutil.copyfile(d / "leaf.crt", LEAF_CRT)
+        shutil.copyfile(d / "leaf.key", LEAF_KEY)
+
+
 def generate_ca(exe: str, d: Path) -> None:
     (d / "ca.cnf").write_text(_ca_config(), encoding="utf-8")
     _genkey(exe, d / "ca.key")
@@ -556,7 +681,15 @@ def refresh(force: bool = False, force_ca: bool = False,
                    or ca_fresh is False)
         if need_ca:
             with tempfile.TemporaryDirectory() as td:
-                generate_ca(exe, Path(td))
+                try:
+                    generate_ca(exe, Path(td))
+                    res["backend"] = "openssl"
+                except (RuntimeError, OSError):
+                    # openssl unavailable/broken in this process (e.g. host
+                    # Job blocking children): fall back to pure-Python so a
+                    # missing CA never wedges the LAN service.
+                    _py_generate_ca(Path(td))
+                    res["backend"] = "cryptography"
             res["ca_renewed"] = True
             res["ca_fingerprint"] = ca_fingerprint()
             force = True  # a new CA must also sign a new leaf
@@ -569,7 +702,12 @@ def refresh(force: bool = False, force_ca: bool = False,
         leaf_ok = (valid_enough() and set(ips).issubset(sans) and chain_ok)
         if force or not leaf_ok:
             with tempfile.TemporaryDirectory() as td:
-                issue_leaf(exe, Path(td), ips)
+                try:
+                    issue_leaf(exe, Path(td), ips)
+                    res["backend"] = "openssl"
+                except (RuntimeError, OSError):
+                    _py_issue_leaf(Path(td), ips)
+                    res["backend"] = "cryptography"
             res["leaf_reissued"] = True
             res["reason"] = ("强制重签" if force and leaf_ok else
                              "内网 IP 变化或证书缺失/将过期" if valid_enough()

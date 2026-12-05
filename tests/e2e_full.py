@@ -1323,6 +1323,70 @@ def t_lan():
         check(g, "一键地址脚本输出当前 IP", False, str(e))
 
 
+def t_cert_pyfallback():
+    """Pure-Python (cryptography) signing backend: openssl must stay optional.
+
+    The host Job/sandbox can progressively block openssl children of the
+    long-running web process (rc=5, empty stderr). With cryptography
+    installed, CA/leaf issuance must still succeed in-process — verified here
+    by fault-injecting every openssl call and running a real refresh.
+    """
+    g = "cert_py"
+    try:
+        sys.path.insert(0, str(ROOT))
+        import gen_cert as _gc
+    except Exception as e:
+        check(g, "cryptography 兜底后端可加载 gen_cert", False,
+              "无法加载模块：%s" % e, warn=True)
+        return
+    if _gc._cryptography_mod() is None:
+        check(g, "cryptography 兜底后端可用（可选依赖）", True,
+              "未安装 cryptography — 跳过故障注入")
+        return
+    # Isolated round-trip: Python CA -> Python leaf -> openssl cross-verify.
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as _td:
+        td = Path(_td)
+        try:
+            # Overridden output paths: the live trust anchor must NOT be
+            # touched by the isolated round-trip below.
+            _gc._py_generate_ca(td, ca_crt=td / "ca.crt",
+                                ca_key=td / "ca.key")
+            ok = bool(_gc._ssl_cert_info(td / "ca.crt"))
+            check(g, "纯 Python 生成 CA 且可被 ssl 解析", ok, "")
+            _gc._py_issue_leaf(td, ["192.168.77.199"],
+                               ca_crt=td / "ca.crt", ca_key=td / "ca.key")
+            check(g, "纯 Python 签发 leaf 且 SAN 覆盖新 IP",
+                  "192.168.77.199" in _gc._ssl_ip_sans(td / "leaf.crt"),
+                  str(sorted(_gc._ssl_ip_sans(td / "leaf.crt"))))
+            check(g, "openssl 可验证 Python 签发的完整链",
+                  _gc._quiet_ok([_gc.openssl(), "verify", "-CAfile",
+                                 str(td / "ca.crt"), str(td / "leaf.crt")]), "")
+        except Exception as e:
+            check(g, "纯 Python 签发链路", False, "异常：%s" % e)
+    # Fault injection on the LIVE store: every openssl call raises, refresh
+    # must fall back to cryptography and keep the CA fingerprint stable.
+    fp = _gc.ca_fingerprint()
+    real = (_gc.run, _gc._quiet_ok)
+
+    def _boom(_args):
+        raise RuntimeError("x 失败（rc=5）：")
+
+    _gc.run, _gc._quiet_ok = _boom, lambda _a: False
+    try:
+        r = _gc.refresh(force=True, extra_ips=["192.168.77.199"])
+    finally:
+        _gc.run, _gc._quiet_ok = real
+    check(g, "openssl 全挂时 refresh 自动切换 cryptography 兜底",
+          r.get("backend") == "cryptography" and r.get("leaf_reissued"),
+          "backend=%s leaf=%s" % (r.get("backend"), r.get("leaf_reissued")))
+    check(g, "兜底重签保持 CA 指纹稳定（手机无需重装）",
+          r.get("ca_fingerprint") == fp, "fp=%s" % r.get("ca_fingerprint"))
+    check(g, "兜底签发后证书链真实有效",
+          _gc._ssl_chain_ok() is True and _gc.ca_usable()
+          and _gc.valid_enough(), "")
+
+
 # --------------------------------------------------------------------------
 # cleanup
 # --------------------------------------------------------------------------
@@ -2386,7 +2450,7 @@ GROUPS = {
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],
-    "lan": [t_lan],
+    "lan": [t_lan, t_cert_pyfallback],
     "qa": [t_qa, t_qa_session, t_qa_chat_persist],
 }
 FAST = ["infra", "auth", "kb", "retrieval", "state", "ingest", "formats",

@@ -53,6 +53,7 @@ pip install -r requirements.txt
 
 - 局域网模式默认开启 Basic 认证，密码在 `lan_config.bat` 中配置。
 - TLS 证书私钥（`certs/`）不随仓库分发，首次启动由 `gen_cert.py` 本地生成。
+- 证书签发双后端：优先 openssl，失败时自动切换纯 Python（`cryptography` 库）在进程内签发——沙箱/Job 限制导致 openssl 子进程不可用时局域网 HTTPS 自适应依然可用；CA 指纹在两种后端间保持稳定。
 - 入库路径白名单、SSRF 防护、危险属性拦截见 `kb/server.py` / `kb/tools.py`。
 
 ## 测试
