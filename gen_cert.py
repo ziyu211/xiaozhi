@@ -131,6 +131,51 @@ _OPENSSL_EXE: str | None = None
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
 
+def _openssl_roots() -> list[Path]:
+    """Candidate install roots to scan for a bundled openssl.exe."""
+    raw = [os.environ.get("ProgramFiles", r"C:\Program Files"),
+           os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+           os.environ.get("ProgramW6432", ""),
+           r"C:\Program Files", r"C:\Program Files (x86)",
+           r"D:\Program Files", r"C:\tools"]
+    seen: set[str] = set()
+    out: list[Path] = []
+    for r in raw:
+        if r and r.lower() not in seen and Path(r).is_dir():
+            seen.add(r.lower())
+            out.append(Path(r))
+    return out
+
+
+def _candidate_openssl_paths() -> list[Path]:
+    """All plausible openssl.exe locations, newest/versioned installs first.
+
+    PortableGit ships under a *versioned* WorkBuddy directory
+    (``WorkBuddy/versions/<ver>/resources/vendor/PortableGit/usr/bin``), which
+    the old fixed-rel fallback missed entirely when the Web process had a
+    minimal PATH. Glob ``versions/*`` so upgrades need no code change.
+    """
+    roots = _openssl_roots()
+    rels = [
+        "WorkBuddy/resources/vendor/PortableGit/usr/bin/openssl.exe",
+        "WorkBuddy/resources/vendor/PortableGit/mingw64/bin/openssl.exe",
+        "Git/usr/bin/openssl.exe", "Git/mingw64/bin/openssl.exe",
+        "usr/bin/openssl.exe",
+    ]
+    out: list[Path] = []
+    for root in roots:
+        vb = root / "WorkBuddy" / "versions"
+        if vb.is_dir():
+            for ver in sorted(vb.glob("*"), reverse=True):
+                for rel in rels[:2]:
+                    out.append(ver / rel)
+    for root in roots:
+        for rel in rels:
+            out.append(root / rel)
+    out.append(CERTS / "openssl.exe")
+    return out
+
+
 def openssl() -> str:
     """Locate openssl.exe even when the Web service runs with a minimal PATH.
 
@@ -146,27 +191,59 @@ def openssl() -> str:
            or os.environ.get("LLAMA_KB_OPENSSL", "").strip('"') or "")
     if not Path(exe).is_file():
         exe = ""
-        roots = [os.environ.get("ProgramFiles", r"C:\Program Files"),
-                 os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
-                 r"C:\Program Files", r"D:\Program Files", r"C:\tools"]
-        rels = ["WorkBuddy/resources/vendor/PortableGit/usr/bin/openssl.exe",
-                "Git/usr/bin/openssl.exe", "Git/mingw64/bin/openssl.exe",
-                "usr/bin/openssl.exe"]
-        for root in roots:
-            for rel in rels:
-                cand = Path(root) / rel
-                if cand.is_file():
-                    exe = str(cand)
-                    break
-            if exe:
+        for cand in _candidate_openssl_paths():
+            if cand.is_file():
+                exe = str(cand)
                 break
-        if not exe and (CERTS / "openssl.exe").is_file():
-            exe = str(CERTS / "openssl.exe")
     if not exe:
         raise RuntimeError(
             "openssl 不在 PATH，无法刷新证书；可设置 LLAMA_KB_OPENSSL 指向 openssl.exe")
     _OPENSSL_EXE = exe
     return exe
+
+
+def _ssl_cert_info(path: Path) -> dict | None:
+    """Parse a PEM cert with Python's ssl module (no external openssl needed).
+
+    CPython's ``ssl._ssl._test_decode_cert`` is a private but long-standing
+    API that returns the decoded cert dict including subjectAltName/notAfter.
+    Used purely as a read-only fallback so status queries never go blank just
+    because openssl is momentarily unreachable.
+    """
+    if not path.is_file():
+        return None
+    try:
+        import ssl
+        return ssl._ssl._test_decode_cert(str(path))
+    except Exception:
+        return None
+
+
+def _ssl_ip_sans(path: Path) -> set[str]:
+    info = _ssl_cert_info(path)
+    if not info:
+        return set()
+    out: set[str] = set()
+    try:
+        for kind, value in info.get("subjectAltName", []):
+            if str(kind).lower() in ("ip address", "ipaddress", "ip"):
+                out.add(str(value).strip())
+    except Exception:
+        pass
+    return out
+
+
+def _ssl_not_expired_before(path: Path, seconds: int) -> bool | None:
+    """True/False if expiry is parseable; None if it cannot be determined."""
+    info = _ssl_cert_info(path)
+    if not info:
+        return None
+    try:
+        import ssl
+        import time
+        return ssl.cert_time_to_seconds(info["notAfter"]) > time.time() + seconds
+    except Exception:
+        return None
 
 
 def run(args: list[str]) -> str:
@@ -186,8 +263,23 @@ def _quiet_ok(args: list[str]) -> bool:
         return False
 
 
+def _has_openssl() -> bool:
+    try:
+        openssl()
+        return True
+    except Exception:
+        return False
+
+
 def leaf_sans() -> set[str]:
     if not LEAF_CRT.is_file():
+        return set()
+    # Prefer Python ssl: no subprocess, no PATH dependency. Fall back to
+    # openssl text parsing only when ssl is unavailable.
+    got = _ssl_ip_sans(LEAF_CRT)
+    if got:
+        return got
+    if not _has_openssl():
         return set()
     exe = openssl()
     cmds = ([exe, "x509", "-in", str(LEAF_CRT), "-noout",
@@ -207,6 +299,11 @@ def leaf_sans() -> set[str]:
 def valid_enough() -> bool:
     if not all(p.is_file() for p in (LEAF_CRT, LEAF_KEY)):
         return False
+    ok = _ssl_not_expired_before(LEAF_CRT, CHECK_DAYS * 86400)
+    if ok is not None:
+        return ok
+    if not _has_openssl():
+        return False
     return _quiet_ok([openssl(), "x509", "-in", str(LEAF_CRT),
                       "-checkend", str(CHECK_DAYS * 86400), "-noout"])
 
@@ -215,8 +312,16 @@ def ca_usable() -> bool:
     """CA files exist, are far from expiry, key matches, and it signs the leaf."""
     if not all(p.is_file() for p in (CA_CRT, CA_KEY)):
         return False
-    if not _quiet_ok([openssl(), "x509", "-in", str(CA_CRT),
-                      "-checkend", str(CA_CHECK_DAYS * 86400), "-noout"]):
+    ok = _ssl_not_expired_before(CA_CRT, CA_CHECK_DAYS * 86400)
+    if ok is False:
+        return False
+    # If openssl is unavailable, trust a parseable, unexpired CA rather than
+    # forcing a re-issue (which would invalidate every phone's installed CA).
+    if not _has_openssl():
+        return ok is True
+    if ok is None and not _quiet_ok([openssl(), "x509", "-in", str(CA_CRT),
+                                     "-checkend", str(CA_CHECK_DAYS * 86400),
+                                     "-noout"]):
         return False
     try:
         pub_crt = re.sub(r"\s+", "", run(

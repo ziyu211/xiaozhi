@@ -817,6 +817,15 @@ def _index_file(f: Path, collection_id: int, embed,
         return {"skipped": f.name, "chunks": 0, "vectors": 0, "mode": ""}
     say(f"向量化 {f.name} ({len(parts)} 片段)")
     vecs, dim, mode = embed(parts)
+    # Hard guard: never persist degraded 256-d hash vectors as if they were
+    # real embeddings. Such rows are invisible to the live 768-d engine and
+    # survived as silent pollution (the f00-f09 e2e incident). Search may
+    # degrade gracefully; ingestion must fail loudly unless explicitly opted in.
+    if mode == "local-hash" and not config.ALLOW_LOCAL_HASH_INGEST:
+        raise RuntimeError(
+            "embedding 引擎不可用，拒绝写入降级向量（local-hash）：%s。"
+            "请确认 embedding 引擎(8081)已启动后重试；"
+            "如确需离线哈希库可设 LLAMA_KB_ALLOW_LOCAL_HASH_INGEST=1" % f.name)
     st = f.stat()
     out_id = doc_id
     if doc_id is not None:

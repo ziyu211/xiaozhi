@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 # Keep in sync with Handler.server_version and the Web UI footer.
-APP_VERSION = "2.5.44"
+APP_VERSION = "2.5.46"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -69,6 +69,13 @@ CHUNK_SIZE = int(os.environ.get("LLAMA_KB_CHUNK", "500"))
 CHUNK_OVERLAP = int(os.environ.get("LLAMA_KB_OVERLAP", "100"))
 EMB_DIM = int(os.environ.get("LLAMA_KB_EMB_DIM", "768"))
 FALLBACK_DIM = 256
+# Offline hash vectors are useful for *search* when the embedding engine is
+# down, but must never be written into the KB: they are 256-d while real
+# vectors are 768-d, so such documents can never be retrieved by the live
+# engine and silently pollute the corpus. Ingest therefore fails fast unless
+# this is explicitly enabled (e.g. a deliberate offline-only corpus).
+ALLOW_LOCAL_HASH_INGEST = os.environ.get(
+    "LLAMA_KB_ALLOW_LOCAL_HASH_INGEST", "").strip().lower() in ("1", "true", "yes")
 TOP_K = int(os.environ.get("LLAMA_KB_TOPK", "5"))
 
 # Cosine score below which a hit is considered unrelated to the knowledge base.

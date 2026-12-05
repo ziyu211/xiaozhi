@@ -41,3 +41,5 @@ tests/*.log
 tests/__pycache__/
 tests/_actsrc_*/
 tests/wheels/
+tests/_samples/E2E_*.pdf
+tests/_samples/E2E_*.png
