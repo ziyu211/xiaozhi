@@ -423,7 +423,17 @@ def refresh(force: bool = False, force_ca: bool = False,
         res = {"changed": False, "ca_renewed": False, "leaf_reissued": False,
                "ips": ips, "sans": [], "ca_fingerprint": ca_fingerprint(),
                "reason": ""}
-        need_ca = force_ca or not ca_usable()
+        # The CA root is the phone's trust anchor: replacing it forces every
+        # phone to re-install /cert. Only an EXPLICIT force_ca or a genuinely
+        # missing/unparseable/expired CA may trigger renewal. A transient
+        # "verify leaf against CA" hiccup must NOT renew the CA -- re-signing
+        # the leaf is enough and keeps the fingerprint stable. This guards
+        # the 20-second background watcher from churning the CA on a blip.
+        ca_files_ok = all(p.is_file() for p in (CA_CRT, CA_KEY))
+        ca_parseable = _ssl_cert_info(CA_CRT) is not None
+        ca_fresh = _ssl_not_expired_before(CA_CRT, CA_CHECK_DAYS * 86400)
+        need_ca = (force_ca or not ca_files_ok or not ca_parseable
+                   or ca_fresh is False)
         if need_ca:
             with tempfile.TemporaryDirectory() as td:
                 generate_ca(exe, Path(td))

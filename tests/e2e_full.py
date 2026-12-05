@@ -1277,7 +1277,8 @@ def t_lan():
 
     src = (ROOT / "gen_cert.py").read_text(encoding="utf-8", errors="replace")
     check(g, "CA 根仅在首次/手动强制时重建",
-          "need_ca = force_ca or not ca_usable()" in src
+          "need_ca = (force_ca" in src
+          and "ca_fresh is False" in src
           and "with _LOCK:" in src, "")
 
     # A changed subnet is only usable if the new address is discoverable.
