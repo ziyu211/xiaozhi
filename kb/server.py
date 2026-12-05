@@ -424,6 +424,66 @@ def _chat_attachments_owned(attachments: object,
     return out
 
 
+# Per-attachment / total cap on the text fed into the generation context:
+# a 40 MB contract would otherwise blow the 4B model's 4096-token window on
+# its own. Text extraction truncates; the answer still runs.
+MAX_ATTACH_TEXT = 12000
+MAX_ATTACH_TOTAL = 24000
+
+
+def _extract_attachment_texts(attachments: list[dict],
+                              owner: str) -> list[dict]:
+    """Read the local files behind owned attachment urls and extract text.
+
+    Reuses ingest.extract_text (docx/pdf/xlsx/txt/...), so a contract uploaded
+    in the chat window reaches the model the same way it would reach the
+    library. Extraction failures degrade to empty text — the answer path still
+    runs, the prompt block just notes the text could not be read.
+    """
+    prefix = "/uploads/chat/%s/" % _safe_name(owner)
+    base = CHAT_UPLOAD_DIR / _safe_name(owner)
+    out: list[dict] = []
+    total = 0
+    for a in attachments:
+        url = str(a.get("url") or "")
+        if not url.startswith(prefix):
+            continue
+        fname = url[len(prefix):]
+        if "/" in fname or "\\" in fname or fname in (".", ".."):
+            continue
+        fp = base / fname
+        text = ""
+        if fp.is_file():
+            try:
+                text, _kind = ingest.extract_text(fp)
+            except Exception:
+                text = ""
+        text = (text or "").strip()
+        remaining = MAX_ATTACH_TOTAL - total
+        text = text[:min(MAX_ATTACH_TEXT, max(remaining, 0))]
+        total += len(text)
+        out.append({"name": a.get("name") or fname, "text": text})
+        if total >= MAX_ATTACH_TOTAL:
+            break
+    return out
+
+
+def _attach_note(att_texts: list[dict], note: str) -> str:
+    """Replace the weak-KB-match note when the answer rode on attachments.
+
+    「知识库片段与问题相关度弱…本次由通用知识回答」 reads as "I never looked
+    at your file" when the user just uploaded one; say what actually happened.
+    """
+    if not att_texts:
+        return note
+    if ("相关度弱" in note or "未作为依据" in note or "通用知识" in note
+            or "没有检索到" in note or "检索片段" in note):
+        names = "、".join((a.get("name") or "?") for a in att_texts)[:80]
+        return ("已读取随消息上传的附件 %d 个（%s），回答结合附件内容"
+                % (len(att_texts), names))
+    return note
+
+
 def _collection_state(mode: str, modes: str | None, n_docs: int) -> dict:
     # A mixed vec_mode library silently hides every document whose vectors
     # were built by the other backend from _hits(). Any foreign mode means the
@@ -1273,6 +1333,8 @@ class Handler(BaseHTTPRequestHandler):
                            for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
                 attachments = _chat_attachments_owned(
                     body.get("attachments"), self.user["u"])
+                att_texts = _extract_attachment_texts(
+                    attachments, self.user["u"])
                 store.add_message(conv_id, "user", query, [], "", "", attachments)
                 # Chat-driven management action (v2.5.34): deterministic
                 # intent parse BEFORE the RAG pipeline, so e.g. 「加载 laws
@@ -1305,9 +1367,11 @@ class Handler(BaseHTTPRequestHandler):
                                         brief=bool(body.get("brief")),
                                         history=history,
                                         owner=self.user["u"],
-                                        collection_ids=cids)
+                                        collection_ids=cids,
+                                        attachments=att_texts)
                     answer = res.get("answer") or "未生成答案，请查看下方命中片段。"
-                    note = res.get("note", "")
+                    note = _attach_note(att_texts, res.get("note", ""))
+                    res["note"] = note
                     # Long-term memory: persist any preference/fact learned now.
                     rag.maybe_extract(query, answer, cid, conv_id,
                                       owner=self.user["u"])
@@ -1344,6 +1408,8 @@ class Handler(BaseHTTPRequestHandler):
                            for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
                 attachments = _chat_attachments_owned(
                     body.get("attachments"), self.user["u"])
+                att_texts = _extract_attachment_texts(
+                    attachments, self.user["u"])
                 store.add_message(conv_id, "user", query, [], "", "", attachments)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -1389,11 +1455,14 @@ class Handler(BaseHTTPRequestHandler):
                                         brief=bool(body.get("brief")),
                                         history=history, on_event=_emit,
                                         owner=self.user["u"],
-                                        collection_ids=cids)
+                                        collection_ids=cids,
+                                        attachments=att_texts)
                     answer = res.get("answer") or "未生成答案，请查看下方命中片段。"
+                    _note = _attach_note(att_texts, res.get("note", ""))
+                    res["note"] = _note
                     store.add_message(conv_id, "assistant", answer,
                                       res.get("hits", []), res.get("mode", ""),
-                                      res.get("note", ""))
+                                      _note)
                     rag.maybe_extract(query, answer, cid, conv_id,
                                       owner=self.user["u"])
                     self._sse({"type": "final", "answer": answer,

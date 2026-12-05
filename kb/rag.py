@@ -518,6 +518,9 @@ def _general_answer(query: str, hits: list[dict], chitchat: bool,
     to one or two spoken sentences without citation markers.
     """
     note = _scope_note(hits, empty)
+    # Attachment text rides in mblock: give the review/drafting answer real
+    # output room, and never let the retry drop the attachment context.
+    has_attach = "用户随消息上传的附件" in (mblock or "")
     if brief:
         prompt = CALL_SMALL_PROMPT if chitchat else CALL_GENERAL_PROMPT
         max_tokens, temperature = 128, 0.4
@@ -526,6 +529,8 @@ def _general_answer(query: str, hits: list[dict], chitchat: bool,
         prompt, max_tokens, temperature, kind = SMALL_TALK_PROMPT, 96, 0.5, "greeting"
     else:
         prompt, max_tokens, temperature, kind = GENERAL_PROMPT, 256, 0.3, "general"
+        if has_attach:
+            max_tokens = 768
     messages = [{"role": "system", "content": _stable_system(prompt)}]
     if history:
         messages += history
@@ -549,7 +554,11 @@ def _general_answer(query: str, hits: list[dict], chitchat: bool,
             rmsgs = [{"role": "system", "content": retry_prompt}]
             if history:
                 rmsgs += history
-            rmsgs.append({"role": "user", "content": query})
+            # Keep attachment context across the retry — the attachment is the
+            # evidence for the question and must never be dropped here.
+            rmsgs.append({"role": "user",
+                          "content": ((mblock + "\n\n") if has_attach and mblock
+                                      else "") + query})
             raw2, _why2 = client.chat(rmsgs, max_tokens=max_tokens,
                                       temperature=0.6,
                                       timeout=config.GEN_TIMEOUT)
@@ -611,6 +620,37 @@ def _memory_block(memories: list[dict]) -> str:
         tag = "偏好" if m["kind"] == "preference" else "事实"
         lines.append("- [%s] %s" % (tag, m["content"]))
     return "\n".join(lines)
+
+
+def _attachment_block(attachments: list[dict] | None) -> str:
+    """Side-car block carrying the text of files uploaded WITH the message.
+
+    Unlike KB snippets (retrieved by relevance and gated by score), attachment
+    content is explicit user intent: the model must treat it as the primary
+    evidence for the question. Injected through the same side-car channel as
+    memories so every generation path (main / retry / general) sees it.
+    """
+    if not attachments:
+        return ""
+    parts = [
+        "# 用户随消息上传的附件（本次提问的直接依据，非知识库检索结果）",
+        "回答要求：",
+        "1. 优先依据附件内容回答，必要时结合你自己的通用知识。",
+        "2. 本次回答不受「2 到 4 句」长度限制：按问题的需要分条、分节充分输出"
+        "（如审查意见逐条列出、起草文书时给出完整文本）。",
+        "3. 不要以「请咨询律师/专业人士」等理由拒绝实质回答；应基于附件给出具体"
+        "内容，专业风险可以简短提示放在末尾。",
+    ]
+    for i, a in enumerate(attachments or [], 1):
+        text = (a.get("text") or "").strip()
+        if not text:
+            parts.append("--- 附件 %d：%s（内容为空或无法提取文本）---"
+                         % (i, a.get("name") or "未命名"))
+            continue
+        parts.append("--- 附件 %d：%s ---" % (i, a.get("name") or "未命名"))
+        parts.append(text)
+        parts.append("--- 附件 %d 结束 ---" % i)
+    return "\n".join(parts)
 
 
 def recall_memories(query: str, collection_id: int | None = None,
@@ -2308,13 +2348,20 @@ def agent_ask(query: str, top_k: int | None = None,
               history: list[dict] | None = None,
               on_event=None,
               owner: str | None = None,
-              collection_ids: list[int] | None = None) -> dict:
+              collection_ids: list[int] | None = None,
+              attachments: list[dict] | None = None) -> dict:
     """RAG answer through the tool-calling agent loop.
 
     Same relevance gating and answer guarding as :func:`ask`, but the generator
     may call safe tools (get_time / calc / date_add / run_python) before
     answering, which lets the local model handle real-time / calculation
     questions instead of refusing them.
+
+    ``attachments`` carries text extracted from files uploaded with the
+    message (v2.5.57); it rides the memory side-car channel so every
+    generation path sees it, and the weak-KB-match gating must NOT reject
+    the question just because the library has nothing relevant — the
+    attachment itself is the evidence.
 
     ``on_event`` optionally receives ``(etype, data)`` callbacks for streaming:
     ``meta`` (retrieval result, emitted before generation), ``delta`` (each raw
@@ -2395,6 +2442,9 @@ def agent_ask(query: str, top_k: int | None = None,
                                 precomputed=pre)
                 if config.MEMORY_ENABLED else [])
     mblock = _memory_block(memories)
+    att_block = _attachment_block(attachments)
+    if att_block:
+        mblock = ((mblock + "\n\n" + att_block) if mblock else att_block)
 
     hits, mode, total = _hits(query, top_k or config.TOP_K, collection_id, None,
                               precomputed=pre, collection_ids=collection_ids)
@@ -2520,16 +2570,19 @@ def agent_ask(query: str, top_k: int | None = None,
     if history:
         messages += history
     messages.append({"role": "user", "content": _volatile_user(query, ctx)})
+    # Attachment questions (review a contract, draft a letter) need far more
+    # output room than the default 200-token chit-chat budget.
+    tok_budget = 768 if (att_block and not brief) else (160 if brief else 200)
     if on_event is not None:
         emit('meta', hits=used, mode=mode, candidates=total, brief=brief)
         parts: list[str] = []
-        for delta in _agent_generate_stream(messages, 160 if brief else 200, 0.3):
+        for delta in _agent_generate_stream(messages, tok_budget, 0.3):
             parts.append(delta)
             emit('delta', delta=delta)
         raw = "".join(parts) if parts else None
         note = "llama-server"
     else:
-        raw, note = _agent_generate(messages, 160 if brief else 200, 0.3)
+        raw, note = _agent_generate(messages, tok_budget, 0.3)
     answer = _clean_answer(raw)
     if brief:
         answer = _clip_for_call(answer)
@@ -2569,7 +2622,7 @@ def agent_ask(query: str, top_k: int | None = None,
                                     "问题：%s\n\n请优先根据上述检索片段直接给出结论，"
                                     "不要复述片段，不要输出「建议查询」「资料中没有」等占位。"
                                     % ("\n\n".join(blocks), query))})
-        rraw, _rn = _agent_generate(rmsgs, 200, 0.5)
+        rraw, _rn = _agent_generate(rmsgs, 768 if att_block else 200, 0.5)
         ra = _clean_answer(rraw)
         if (ra and _substantive(ra, used)
                 and not re.search(r"资料中没有|资料里没有|没有相关内容|资料中未提及|"
