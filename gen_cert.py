@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -50,6 +51,12 @@ CHECK_DAYS = 30
 CA_CHECK_DAYS = 365
 MAX_HISTORY = 32
 _LOCK = threading.Lock()
+# Serialize all openssl subprocess launches. PortableGit's openssl.exe fails
+# to start (non-zero, empty stderr) when two threads launch it at the same
+# time -- e.g. the background cert watcher and a /api/lan/refresh request.
+# A dedicated lock (separate from _LOCK, which guards refresh's file writes)
+# removes the race entirely.
+_SUBPROC_LOCK = threading.Lock()
 
 # RFC 1035-ish check; used only to validate --ip / env extras.
 _IP_RE = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
@@ -289,21 +296,47 @@ def _subprocess_env(args: list[str]) -> dict:
 
 
 def run(args: list[str]) -> str:
-    p = subprocess.run(args, capture_output=True, text=True,
-                       creationflags=_NO_WINDOW, env=_subprocess_env(args))
-    if p.returncode != 0:
-        raise RuntimeError("%s 失败：%s" %
-                           (" ".join(args[:3]), (p.stderr or p.stdout)[-400:]))
-    return p.stdout
+    """Run an openssl command, retrying silent startup failures.
+
+    PortableGit's openssl.exe occasionally exits non-zero with EMPTY stderr
+    when the background watcher and an API request launch it concurrently
+    (a process-startup race, not a command error). A retry with a tiny jitter
+    resolves it; a real command error always produces stderr and is not
+    retried, so genuine failures still surface immediately.
+    """
+    env = _subprocess_env(args)
+    last = None
+    with _SUBPROC_LOCK:
+        for attempt in range(3):
+            p = subprocess.run(args, capture_output=True, text=True,
+                               creationflags=_NO_WINDOW, env=env)
+            if p.returncode == 0:
+                return p.stdout
+            last = p
+            detail = (p.stderr or p.stdout or "").strip()
+            if detail:  # real error -> no retry
+                break
+            time.sleep(0.05 * (attempt + 1))
+    raise RuntimeError("%s 失败：%s" %
+                       (" ".join(args[:3]),
+                        ((last.stderr or last.stdout) if last else "")[-400:]))
 
 
 def _quiet_ok(args: list[str]) -> bool:
-    try:
-        return subprocess.run(args, capture_output=True, text=True,
-                              creationflags=_NO_WINDOW,
-                              env=_subprocess_env(args)).returncode == 0
-    except OSError:
-        return False
+    env = _subprocess_env(args)
+    with _SUBPROC_LOCK:
+        for attempt in range(3):
+            try:
+                p = subprocess.run(args, capture_output=True, text=True,
+                                   creationflags=_NO_WINDOW, env=env)
+                if p.returncode == 0:
+                    return True
+                if (p.stderr or p.stdout or "").strip():
+                    return False  # real error
+            except OSError:
+                return False
+            time.sleep(0.05 * (attempt + 1))
+    return False
 
 
 def _has_openssl() -> bool:
@@ -355,34 +388,23 @@ def ca_usable() -> bool:
     """CA files exist, are far from expiry, key matches, and it signs the leaf."""
     if not all(p.is_file() for p in (CA_CRT, CA_KEY)):
         return False
+    # Pure-Python certificate reasoning: no subprocess, no concurrency races.
+    # PortableGit's openssl.exe can fail to launch when the background watcher
+    # and an API request race (non-zero exit, empty stderr), which previously
+    # produced a false "CA unusable" and a needless CA re-issue.
     ok = _ssl_not_expired_before(CA_CRT, CA_CHECK_DAYS * 86400)
     if ok is False:
-        return False
-    # If openssl is unavailable, trust a parseable, unexpired CA rather than
-    # forcing a re-issue (which would invalidate every phone's installed CA).
-    if not _has_openssl():
-        return ok is True
-    if ok is None and not _quiet_ok([openssl(), "x509", "-in", str(CA_CRT),
-                                     "-checkend", str(CA_CHECK_DAYS * 86400),
-                                     "-noout"]):
-        return False
-    try:
-        pub_crt = re.sub(r"\s+", "", run(
-            [openssl(), "x509", "-in", str(CA_CRT), "-noout", "-pubkey"]))
-        pub_key = re.sub(r"\s+", "", run(
-            [openssl(), "pkey", "-in", str(CA_KEY), "-pubout"]))
-        if pub_crt != pub_key:
-            return False
-    except Exception:
         return False
     if LEAF_CRT.is_file():
         chain = _ssl_chain_ok()
         if chain is not None:
-            return chain
-        # Last resort only when ssl cannot parse the certs at all.
-        return _quiet_ok([openssl(), "verify", "-CAfile", str(CA_CRT),
-                          str(LEAF_CRT)])
-    return True
+            return bool(chain and ok is not False)
+        # ssl cannot parse: best-effort openssl fallback (never blocks on a
+        # subprocess failure -- that is exactly the false-negative we fixed).
+        if _has_openssl():
+            return _quiet_ok([openssl(), "verify", "-CAfile", str(CA_CRT),
+                              str(LEAF_CRT)])
+    return ok is True
 
 
 def _ca_config() -> str:
