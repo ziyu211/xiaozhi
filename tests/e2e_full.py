@@ -2248,6 +2248,44 @@ def t_weather_backup():
               "网络异常：%s" % e, warn=True)
 
 
+def t_realtime_fixes():
+    """Deterministic date / fx-rate facts + news realtime gate (v2.5.56).
+
+    Regression guards for three live-audit findings: "后天是几号" got a
+    "请告诉我今天日期" waffle; "美元汇率" composed a refusal right after a
+    successful Bing search (snippets lack the number); "最近的AI新闻" never
+    entered the realtime path at all.
+    """
+    g = "rt_fixes"
+    try:
+        sys.path.insert(0, str(ROOT))
+        import kb.rag as _rag
+    except Exception as e:
+        check(g, "实时修复可加载 kb.rag", False, "无法加载：%s" % e, warn=True)
+        return
+    src = (ROOT / "kb" / "rag.py").read_text(encoding="utf-8", errors="replace")
+    check(g, "相对日期/汇率/新闻触发修复（源码接线）",
+          "_REL_DAY_Q_RE" in src and "_fx_fact" in src
+          and 'fb = _open_meteo_answer' in src, "")
+    det = _rag._deterministic_answer("后天是几号")
+    check(g, "「后天是几号」确定性给出日期与星期",
+          bool(det) and re.search(r"星期[一二三四五六日]", det[0]),
+          (det[0] if det else "None"))
+    check(g, "KB 问句不被日期拦截劫持",
+          _rag._deterministic_answer("文档里提到明天的日期") is None, "")
+    check(g, "「搜索一下最近的AI新闻」进入实时路径",
+          _rag._is_realtime("搜索一下最近的AI新闻") is True, "")
+    check(g, "KB 行情解读问句不误入实时路径",
+          _rag._is_realtime("文档里这段行情怎么解读") is False, "")
+    try:
+        fx = _rag._fx_fact("美元兑人民币汇率是多少")
+        check(g, "汇率数值直接提取（open.er-api.com）",
+              bool(fx) and re.search(r"\d+\.\d+", fx), (fx or "None")[:90])
+    except Exception as e:
+        check(g, "汇率数值直接提取（open.er-api.com）", False,
+              "网络异常：%s" % e, warn=True)
+
+
 def t_correctness():
     """v2.5.27: P0 fixes — relevance gate, templates, memory scope, mixed PDF."""
     g = "correctness"
@@ -2481,7 +2519,7 @@ GROUPS = {
     "ocr": [t_ocr],
     "actions": [t_actions],
     "kbtools": [t_kbtools],
-    "correctness": [t_weather_backup, t_correctness],
+    "correctness": [t_weather_backup, t_realtime_fixes, t_correctness],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],

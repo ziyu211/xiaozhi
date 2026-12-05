@@ -1412,6 +1412,18 @@ def main() -> None:
         print("Backup    ->  %s" % bak)
     print("Default KB->  #%d" % default_id)
     print("engine    ->  %s" % client.status())
+    # Respawn dead llama-server engines automatically. A dead generation or
+    # embedding engine used to mean every chat/KB answer degraded to the
+    # canned "生成模型未就绪" excerpt until a human re-ran the launcher.
+    if os.environ.get("LLAMA_KB_WATCHDOG", "1").strip().lower() not in (
+            "0", "false", "no", "off"):
+        try:
+            from . import watchdog
+            watchdog.start()
+            print("Watchdog  ->  引擎自动拉起已开启（%ds 轮询，embedding/generation"
+                  " 掉线自动重启）" % int(watchdog._INTERVAL), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("Watchdog  ->  启动失败（不影响服务）：%s" % e, flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

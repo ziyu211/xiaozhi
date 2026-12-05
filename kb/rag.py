@@ -1016,11 +1016,12 @@ _NUM_OP_RE = re.compile(r"\d[\d\s()+\-*/%^×.]*")
 # quotes, FX, gold/oil, crypto, breaking news. Needs a time anchor or a strong
 # topic word so normal KB questions ("the weather section of the doc") stay out.
 _REALTIME_TRIG = re.compile(
-    r"(今天|今日|明天|现在|目前|实时|最新|当前).{0,8}"
+    r"(今天|今日|明天|现在|目前|实时|最新|最近|当前).{0,8}"
     r"(天气|气温|温度|下雨|下雪|降雨|降雪|台风|雾霾|空气质量|风力|湿度|"
     r"限行|尾号|股票|股价|股市|行情|涨停|跌停|大盘|A股|港股|美股|"
     r"汇率|金价|油价|比特币|新闻|快讯|头条|消息|事件)|"
-    r"(股票|股价|股市|行情|汇率|金价|油价|比特币|台风|限行|尾号)", re.I)
+    r"(股票|股价|股市|行情|汇率|金价|油价|比特币|台风|限行|尾号|"
+    r"新闻|快讯|头条|热搜|搜索一下|帮我搜)", re.I)
 
 
 def _web_query(q: str) -> str:
@@ -1038,6 +1039,9 @@ def _web_query(q: str) -> str:
     asks about tomorrow.
     """
     clean = re.sub(r"[吗呢吧啊？?]|怎么样|如何|多少|什么", " ", q)
+    # Search-request verbs pollute the query: "搜索一下最近的AI新闻" sent to
+    # Bing verbatim returned 搜狗/百度 promo pages instead of news.
+    clean = re.sub(r"帮我?搜[索引一下个]*|搜索一下|帮我?查[一下个]*|查一下|联网查|上网查", " ", clean)
     clean = re.sub(r"\s+", " ", clean).strip() or q
     # Market questions with no concrete index -> stable query.
     if re.search(r"股票|股价|股市|行情|涨停|跌停|大盘|A股|港股|美股", clean):
@@ -1853,6 +1857,55 @@ def _market_fact(q: str) -> str | None:
     return _market_quote(_web_answer(q))
 
 
+_FX_Q_RE = re.compile(r"汇率|兑换|换汇|能换多少|值多少钱", re.I)
+_FX_TABLE = [  # (问句词, 源币种, 目标币种, 中文名)
+    ("美元", "USD", "CNY", "美元", "人民币"),
+    ("美金", "USD", "CNY", "美元", "人民币"),
+    ("欧元", "EUR", "CNY", "欧元", "人民币"),
+    ("日元", "JPY", "CNY", "日元", "人民币"),
+    ("港币", "HKD", "CNY", "港币", "人民币"),
+    ("英镑", "GBP", "CNY", "英镑", "人民币"),
+    ("人民币", "CNY", "USD", "人民币", "美元"),
+]
+
+
+def _fx_fact(q: str) -> str | None:
+    """Exchange-rate snapshot from a keyless API (open.er-api.com).
+
+    Same rationale as _market_fact: a rate is a single deterministic number.
+    Bing snippets for 汇率 pages carry meta text but rarely the live value,
+    so the model composed "无法提供具体数值，请查询银行网站" — a refusal
+    right after a successful search. Deliver the number verbatim instead.
+    Returns None on network failure (caller falls through to web_search).
+    """
+    if not _FX_Q_RE.search(q):
+        return None
+    hit = None
+    for word, src, dst, sname, dname in _FX_TABLE:
+        if word in q:
+            hit = (src, dst, sname, dname)
+            break
+    if hit is None:
+        hit = ("USD", "CNY", "美元", "人民币")  # bare 汇率 question: default pair
+    src, dst, sname, dname = hit
+    try:
+        url = "https://open.er-api.com/v6/latest/%s" % src
+        req = urllib.request.Request(url, headers={"User-Agent": _CURL_UA})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            d = json.loads(resp.read().decode("utf-8", "replace"))
+        rate = (d.get("rates") or {}).get(dst)
+        if not rate:
+            return None
+        upd = str(d.get("time_last_update_utc") or "").strip()
+        head = "%s 兑 %s 汇率：1 %s ≈ %.4f %s" % (
+            sname, dname, sname, float(rate), dname)
+        tail = "（来源 open.er-api.com 实时汇率" + (
+            "，更新于 %s）" % upd.split("(")[0].strip() if upd else "）")
+        return head + tail
+    except Exception:  # noqa: BLE001 - fall through to web_search
+        return None
+
+
 def _web_grounded(answer: str) -> bool:
     """True when the model's answer carries at least one concrete fact.
 
@@ -1889,6 +1942,17 @@ def _extract_calc_expr(q: str) -> str | None:
     return cand
 
 
+# Relative-day questions the digit-gated _DATE_TRIG can never see ("后天是几号"
+# has no digits). Without this, a 4B model replies "我需要知道今天的日期才能
+# 计算" — asking the user for a clock the system already owns.
+_REL_DAY_OFFSETS = {"今天": 0, "今日": 0, "明天": 1, "明日": 1, "后天": 2,
+                    "大后天": 3, "昨天": -1, "昨日": -1, "前天": -2, "大前天": -3}
+_REL_DAY_Q_RE = re.compile(
+    r"(大后天|大前天|后天|前天|明天|明日|今天|今日|昨天|昨日)"
+    r"[在是都的]{0,2}\s*(?:几号|几日|星期几|礼拜几|周几|什么日子|日期|星期|几月几号)")
+_WEEK_CN = "一二三四五六日"
+
+
 def _deterministic_answer(query: str) -> tuple[str, str] | None:
     """Return ``(answer, kind)`` for a clear time/date/arithmetic query.
 
@@ -1904,6 +1968,15 @@ def _deterministic_answer(query: str) -> tuple[str, str] | None:
     # 1) Current time / date / weekday.
     if _TIME_TRIG.search(q) and not _TIME_KB_WORDS.search(q):
         return tools.execute("get_time", {}), "general"
+    # 1b) Relative dates: 后天是几号 / 明天星期几. Deterministic like the clock
+    # above; the KB-word guard keeps "文档里提到明天的日期" from being hijacked.
+    m = _REL_DAY_Q_RE.search(q)
+    if m and not _TIME_KB_WORDS.search(q):
+        import datetime as _dt
+        d = _dt.date.today() + _dt.timedelta(
+            days=_REL_DAY_OFFSETS.get(m.group(1), 0))
+        return ("%s是 %s（星期%s）" % (m.group(1), d.isoformat(),
+                                       _WEEK_CN[d.weekday()])), "general"
     # 2) Date arithmetic: "N days / months / years from now".
     m = _DATE_TRIG.search(q)
     if m and re.search(r"(后|前).{0,10}(是|几号|日期|什么时候|哪一天)", q):
@@ -2063,6 +2136,11 @@ def _agent_general_impl(query: str, hits: list[dict], chitchat: bool,
         if mfact:
             return (mfact,
                     "行情数值由联网结果直接提取，未经生成模型改写（避免编造）",
+                    "general")
+        ffact = _fx_fact(query)
+        if ffact:
+            return (ffact,
+                    "汇率数值由联网结果直接提取，未经生成模型改写（避免编造）",
                     "general")
     # Real-time / volatile topics: search the web first, then let the model
     # compose the answer from the snippets. If its answer is unusable OR
