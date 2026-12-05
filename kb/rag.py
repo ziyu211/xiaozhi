@@ -45,6 +45,31 @@ GENERAL_PROMPT = (
     "无法获取实时数据，不要编造具体数值或结论，可给出一般性建议。"
 )
 
+# Turns that carry an uploaded attachment: the file text is already in the
+# user message (mblock side-car). GENERAL_PROMPT would sabotage the request —
+# its opening line says "no relevant material found" and its rule 1 caps the
+# answer at 2-4 sentences, which pushed a 4B model into refusing contract
+# review even with the full contract in context.
+ATTACH_PROMPT = (
+    "你是运行在用户本机的本地知识库助手。用户随消息上传了文件，文件全文已直接附在问题前方"
+    "（「--- 附件 N：... ---」之间）。不要调用任何工具去打开或读取文件，"
+    "直接依据下方全文完成用户的请求（如审查合同、起草文书、总结、改写）。\n"
+    "规则：\n"
+    "1. 依据附件内容和你的通用知识作答；不得以「无法审查」「需要专业知识和具体内容」"
+    "「请咨询律师/专业人士」等理由拒绝或只给建议而不给实质内容。\n"
+    "2. 审查类请求：逐条列出发现的问题，注明对应条款（如「第五条」）；起草类请求："
+    "直接给出完整文书文本（标题、称谓、正文条款、落款占位）。\n"
+    "3. 严禁编造附件中不存在的条款、金额或日期；附件没有写明的事项可以指出「合同未约定」"
+    "作为审查发现。\n"
+    "4. 结尾可以用一句话提示正式使用前建议请专业人士复核，但不得用它替代实质内容。"
+)
+
+# Answer patterns that mean "read the attachment but still refused to work".
+_ATTACH_REFUSAL_RE = re.compile(
+    r"无法(审查|审阅|生成|起草|完成|处理|提供)|建议.{0,8}咨询"
+    r"|请.{0,4}咨询(专业)?(律师|法律)|需要.{0,6}(专业)?(律师|法律知识)"
+    r"|超出.{0,6}(能力|范围)")
+
 # Voice-call mode: the answer is read aloud, so it must be short, spoken-style
 # and free of citation markers / headings that would be synthesised as noise.
 CALL_PROMPT = (
@@ -2042,7 +2067,8 @@ def _deterministic_answer(query: str) -> tuple[str, str] | None:
 
 
 def _agent_generate(messages: list[dict], max_tokens: int,
-                    temperature: float) -> tuple[str | None, str]:
+                    temperature: float,
+                    timeout: float | None = None) -> tuple[str | None, str]:
     """Generate with a bounded function-calling loop.
 
     Each round the model may return ``tool_calls``; every tool is executed and
@@ -2053,14 +2079,14 @@ def _agent_generate(messages: list[dict], max_tokens: int,
     if not config.TOOLS_ENABLED:
         return client.chat(messages, max_tokens=max_tokens,
                            temperature=temperature,
-                           timeout=config.GEN_TIMEOUT)
+                           timeout=timeout or config.GEN_TIMEOUT)
     msgs = list(messages)
     schemas = tools.active_schemas()
     note = "llama-server"
     for _ in range(config.TOOLS_MAX_ITERS):
         msg, note = client.chat_message(
             msgs, max_tokens=max_tokens, temperature=temperature,
-            timeout=config.GEN_TIMEOUT, tools=schemas)
+            timeout=timeout or config.GEN_TIMEOUT, tools=schemas)
         if msg is None:
             return None, note
         tcs = msg.get("tool_calls")
@@ -2088,7 +2114,8 @@ def _agent_generate(messages: list[dict], max_tokens: int,
 
 
 def _agent_generate_stream(messages: list[dict], max_tokens: int,
-                           temperature: float):
+                           temperature: float,
+                           timeout: float | None = None):
     """Stream the generator's answer text (yields ``str`` deltas).
 
     Same tool-calling loop as :func:`_agent_generate` but each model round is
@@ -2101,7 +2128,7 @@ def _agent_generate_stream(messages: list[dict], max_tokens: int,
         try:
             for delta, msg in client.chat_message_stream(
                     messages, max_tokens=max_tokens, temperature=temperature,
-                    timeout=config.GEN_TIMEOUT):
+                    timeout=timeout or config.GEN_TIMEOUT):
                 if delta:
                     yield delta
         except RuntimeError:
@@ -2115,7 +2142,7 @@ def _agent_generate_stream(messages: list[dict], max_tokens: int,
         try:
             for delta, m in client.chat_message_stream(
                     msgs, max_tokens=max_tokens, temperature=temperature,
-                    timeout=config.GEN_TIMEOUT, tools=schemas):
+                    timeout=timeout or config.GEN_TIMEOUT, tools=schemas):
                 # Buffer the whole round: a tool-call round may carry harmless
                 # chatter that must NOT be concatenated into the final answer.
                 if delta:
@@ -2191,14 +2218,26 @@ def _agent_general_impl(query: str, hits: list[dict], chitchat: bool,
         if web_note.startswith(("搜索失败", "缺少", "未找到", "失败", "无法定位")):
             web_note = ""
     if brief:
+        att_turn = False
         prompt = CALL_SMALL_PROMPT if chitchat else CALL_GENERAL_PROMPT + _tools_hint()
         max_tokens, temperature = 128, 0.4
         kind = "greeting" if chitchat else "general"
     elif chitchat:
+        att_turn = False
         prompt, max_tokens, temperature, kind = SMALL_TALK_PROMPT, 96, 0.5, "greeting"
+    elif "# 用户随消息上传的附件" in (mblock or ""):
+        # Attachment turn: swap in the work-doing directive, raise the token
+        # budget, and DO NOT hint tools — the file text is already inline, and
+        # a tool loop makes the model try to "open" the attachment by name
+        # (observed: tool failure -> "文件路径不存在" instead of reading the
+        # provided text).
+        prompt, max_tokens, temperature, kind = (ATTACH_PROMPT, 768, 0.3,
+                                                 "general")
+        att_turn = True
     else:
         prompt, max_tokens, temperature, kind = (GENERAL_PROMPT + _tools_hint(),
                                                  256, 0.3, "general")
+        att_turn = False
     web_block = ("【实时联网结果，必须严格依据以下内容作答；"
                  "禁止出现其中没有的具体日期、气温或数值】\n" + web_note
                  if web_note else "")
@@ -2207,7 +2246,17 @@ def _agent_general_impl(query: str, hits: list[dict], chitchat: bool,
         messages += history
     messages.append({"role": "user",
                      "content": _volatile_user(query, mblock, web_block)})
-    raw, why = _agent_generate(messages, max_tokens, temperature)
+    if att_turn:
+        # Plain single-shot generation: the attachment text is already in the
+        # user message and the model must work from it, not from tool calls.
+        # The long budget also needs a proportionally longer HTTP timeout:
+        # under load the engine delivers ~5 tok/s, so 768 tokens exceed the
+        # stock GEN_TIMEOUT and every attempt gets cancelled mid-generation.
+        raw, why = client.chat(messages, max_tokens=max_tokens,
+                               temperature=temperature,
+                               timeout=max(config.GEN_TIMEOUT, 360))
+    else:
+        raw, why = _agent_generate(messages, max_tokens, temperature)
     answer = _clean_answer(raw)
     if brief:
         answer = _clip_for_call(answer)
@@ -2298,6 +2347,31 @@ def _agent_general(query: str, hits: list[dict], chitchat: bool,
     trimmed = _TRAILING_NOTE_RE.sub("", answer).strip()
     if trimmed:
         answer = trimmed
+    # Attachment turn but the model still refused ("请咨询专业律师…"): one
+    # stronger-directive retry before giving up, so an uploaded contract does
+    # not come back as a refusal.
+    _mb = str(kwargs.get("mblock") or "")
+    if "# 用户随消息上传的附件" in _mb and _ATTACH_REFUSAL_RE.search(answer or ""):
+        try:
+            rmsgs = [{"role": "system",
+                      "content": _stable_system(ATTACH_PROMPT)
+                                 + "\n\n重要：你完全有能力依据上方附件完成该任务。"
+                                   "现在就开始输出审查意见或文书正文，不要任何开场白。"}]
+            if kwargs.get("history"):
+                rmsgs += list(kwargs["history"])[-6:]
+            rmsgs.append({"role": "user",
+                          "content": _volatile_user(query, _mb)})
+            rmsg, _wr = client.chat_message(rmsgs, max_tokens=768,
+                                            temperature=0.5,
+                                            timeout=max(config.GEN_TIMEOUT, 360))
+            a2 = _clean_answer((rmsg or {}).get("content"))
+            a2 = re.sub(r"\s*\[\d+\]", "", a2 or "").strip()
+            if (a2 and len(a2) >= 60 and not _ATTACH_REFUSAL_RE.search(a2)
+                    and not _NOTE_ONLY_RE.match(a2)):
+                return (a2, "已读取随消息上传的附件并按要求直接完成"
+                            "（首次拒答已重试纠正）", "general")
+        except Exception:  # noqa: BLE001
+            pass
     # The 0.6B model intermittently returns nothing useful twice in a row.
     # A KB miss must still produce a substantive answer, so retry through the
     # pure general path (no KB baggage, fresh sampling) before giving up.
@@ -2573,16 +2647,21 @@ def agent_ask(query: str, top_k: int | None = None,
     # Attachment questions (review a contract, draft a letter) need far more
     # output room than the default 200-token chit-chat budget.
     tok_budget = 768 if (att_block and not brief) else (160 if brief else 200)
+    # ... and a proportionally longer engine timeout: at ~5 tok/s under load,
+    # 768 tokens exceed the stock GEN_TIMEOUT and get cancelled mid-generation.
+    gen_timeout = max(config.GEN_TIMEOUT, 360) if att_block else None
     if on_event is not None:
         emit('meta', hits=used, mode=mode, candidates=total, brief=brief)
         parts: list[str] = []
-        for delta in _agent_generate_stream(messages, tok_budget, 0.3):
+        for delta in _agent_generate_stream(messages, tok_budget, 0.3,
+                                            timeout=gen_timeout):
             parts.append(delta)
             emit('delta', delta=delta)
         raw = "".join(parts) if parts else None
         note = "llama-server"
     else:
-        raw, note = _agent_generate(messages, tok_budget, 0.3)
+        raw, note = _agent_generate(messages, tok_budget, 0.3,
+                                    timeout=gen_timeout)
     answer = _clean_answer(raw)
     if brief:
         answer = _clip_for_call(answer)
@@ -2622,7 +2701,8 @@ def agent_ask(query: str, top_k: int | None = None,
                                     "问题：%s\n\n请优先根据上述检索片段直接给出结论，"
                                     "不要复述片段，不要输出「建议查询」「资料中没有」等占位。"
                                     % ("\n\n".join(blocks), query))})
-        rraw, _rn = _agent_generate(rmsgs, 768 if att_block else 200, 0.5)
+        rraw, _rn = _agent_generate(rmsgs, 768 if att_block else 200, 0.5,
+                                    timeout=gen_timeout)
         ra = _clean_answer(rraw)
         if (ra and _substantive(ra, used)
                 and not re.search(r"资料中没有|资料里没有|没有相关内容|资料中未提及|"
