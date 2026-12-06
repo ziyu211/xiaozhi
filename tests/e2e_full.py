@@ -2623,6 +2623,174 @@ def t_agent_parity():
           all(set(m) == {"role", "content"} for m in comp), "")
 
 
+def t_verify_guard():
+    """Numeric self-check guard (v2.5.62): catch wrong equations in answers."""
+    g = "verify_guard"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import verify as _v
+        import kb.rag as _rag
+    except Exception as e:
+        check(g, "verify 模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    # The two real wrong answers from the user's contract-fee conversation.
+    bad1 = ("1. 一审诉讼费：380万 × 0.5% = 1.9万元。\n"
+            "2. 违约金：380万 × 13.8% × (300/365) ≈ 413,698.63元。")
+    issues1 = _v.check_equations(bad1)
+    check(g, "第一轮：识别 LPR 违约金算式不自洽",
+          any(i["claimed"] == 413698.63 and abs(i["computed"] - 431013.70) < 1
+              for i in issues1), str(issues1))
+
+    bad2 = ("50元 + (50万元 × 0.5%) + (330万元 × 0.3%) "
+            "= 50元 + 2500元 + 99000元 = 100,050元。")
+    issues2 = _v.check_equations(bad2)
+    check(g, "第二轮：识别诉讼费分段算式不自洽",
+          any(i["claimed"] == 100050.0 for i in issues2), str(issues2))
+
+    fixed, note = _v.verify_answer(bad1)
+    check(g, "校验失败时追加醒目警示（不静默改数）",
+          "数值校验" in fixed and "未通过" in note and "413,698.63" in fixed,
+          note)
+
+    # Correct answers must pass unchanged - no false positives on real turns.
+    good = ("380万 × 12% × (300/365) = 374,794.52元。\n"
+            "一审诉讼费分段累计合计 37,200 元。")
+    fixed_good, note_good = _v.verify_answer(good)
+    check(g, "正确算式不误报", fixed_good == good and note_good == "",
+          note_good)
+    for plain in ("你好，我是本地知识库助手。",
+                  "公式为：诉讼费 = 标的额 × 0.5%。",
+                  "知识库未命中相关资料（最高相似度 0.29）。"):
+        f2, n2 = _v.verify_answer(plain)
+        check(g, "非算式文本不误报：%s" % plain[:12], f2 == plain and n2 == "", n2)
+
+    # agent_ask wrapper must guard the unified funnel, not just the helper.
+    check(g, "agent_ask 已替换为带校验的包装器",
+          getattr(_rag.agent_ask, "__module__", "") == "kb.rag"
+          and callable(_rag._agent_ask_unverified), "")
+
+    # The wrapper attaches a warning even when a stubbed pipeline returns a
+    # wrong equation - proves every exit path is covered.
+    orig = _rag._agent_ask_unverified
+    try:
+        _rag._agent_ask_unverified = lambda *a, **kw: {
+            "answer": bad1, "note": "", "hits": [], "mode": "",
+            "answer_kind": "general"}
+        r = _rag.agent_ask("帮我算一下标的额380万的诉讼费")
+        check(g, "包装器在所有出口生效",
+              "数值校验" in r["answer"] and r.get("verification_failed") is True,
+              r.get("note", ""))
+    finally:
+        _rag._agent_ask_unverified = orig
+
+
+def t_legalcalc():
+    """Deterministic legal fee / LPR penalty (v2.5.62): no model in the loop."""
+    g = "legalcalc"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import legalcalc as _lc
+        from kb import rag as _rag
+    except Exception as e:
+        check(g, "legalcalc 模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    fee = _lc.court_fee(3_800_000)
+    check(g, "诉讼费分段累计精确值 37,200",
+          "37,200" in fee and "2,250" in fee and "14,400" in fee, fee[-60:])
+
+    # No hardcoded rate: when the network is unreachable the tool must refuse
+    # to state a number rather than fall back to a memorised 3.45%.
+    orig = _lc.fetch_lpr
+    try:
+        _lc.fetch_lpr = lambda *a, **kw: None
+        refused = _lc.late_penalty(3_800_000, 300)
+        check(g, "LPR 取不到时拒绝给数（不回退旧值）",
+              "无法核实" in refused and "374" not in refused and "413" not in refused,
+              refused[:60])
+        _lc.fetch_lpr = lambda *a, **kw: (3.0, "测试源")
+        calc = _lc.late_penalty(3_800_000, 300)
+        check(g, "LPR 四倍违约金 374,794.52",
+              "374,794.52" in calc and "12.00%" in calc, calc[-90:])
+    finally:
+        _lc.fetch_lpr = orig
+
+    q = "帮我算一下：标的额 380 万，一审诉讼费多少？对方逾期付款 300 天，按 LPR 四倍算违约金多少？写出每一步计算过程。"
+    ans = _lc.answer(q)
+    check(g, "四轮原话命中确定性法律计算",
+          bool(ans) and "37,200" in ans and "违约金" in ans, (ans or "")[:60])
+
+    # Full agent_ask path: deterministic answer must carry no verify warning.
+    orig_fetch = _lc.fetch_lpr
+    try:
+        _lc.fetch_lpr = lambda *a, **kw: (3.0, "测试源")
+        r = _rag.agent_ask(q)
+        check(g, "agent_ask 走确定性出口（不经模型）",
+              r.get("answer_kind") == "deterministic" and r.get("deterministic"),
+              str(r.get("answer_kind")))
+        check(g, "确定性答案无自洽误报",
+              not r.get("verification_failed") and "数值校验" not in r["answer"],
+              r.get("note", ""))
+    finally:
+        _lc.fetch_lpr = orig_fetch
+
+
+def t_correction_loop():
+    """Challenge-followup handling (v2.5.62): no error-lock repetition."""
+    g = "correction_loop"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import rag as _rag
+    except Exception as e:
+        check(g, "纠错模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    for q in ("为什么之前回答错误", "问题出在哪里", "算错了吧", "重新算一遍"):
+        check(g, "识别质疑追问：%s" % q, _rag.is_correction_request(q), "")
+    for q in ("今天天气怎么样", "什么是GGUF", "帮我算380万的诉讼费"):
+        check(g, "普通问题不误判：%s" % q,
+              not _rag.is_correction_request(q), "")
+
+    bad = ("一审诉讼费：380万 × 0.5% = 1.9万元。"
+           "违约金：380万 × 13.8% × (300/365) ≈ 413,698.63元。")
+    hist = [{"role": "user", "content": "帮我算380万诉讼费和违约金"},
+            {"role": "assistant", "content": bad}]
+    stripped = _rag.strip_stale_assistant(hist)
+    check(g, "剥离上一轮错误答案但保留原问题",
+          len(stripped) == 1 and stripped[0]["content"].startswith("帮我算"),
+          str(stripped))
+    ctx = _rag._correction_context(hist)
+    check(g, "纠错上下文带具体算式错误",
+          "431,013.7" in ctx and "413,698.63" in ctx, ctx[:120])
+
+    # The user's two real follow-ups must be answered deterministically.
+    for q in ("为什么之前回答错误", "问题出在哪里"):
+        r = _rag.agent_ask(q, history=hist)
+        check(g, "质疑轮次直接给出诊断：%s" % q,
+              r.get("answer_kind") == "correction"
+              and "413,698.63" in r["answer"]
+              and "431,013.7" in r["answer"]
+              and "未经生成模型复述" in r["answer"],
+              r["answer"][:100])
+
+    # Multi-turn: after the first correction reply (which quotes the bad
+    # number as prose), a second follow-up must still find the original error
+    # and never echo it as a fresh answer.
+    corr = _rag.agent_ask("为什么之前回答错误", history=hist)
+    hist2 = hist + [{"role": "assistant", "content": corr["answer"]}]
+    r2 = _rag.agent_ask("问题出在哪里", history=hist2)
+    check(g, "连续第二轮质疑仍走纠错（不回显错误数字）",
+          r2.get("answer_kind") == "correction"
+          and "431,013.7" in r2["answer"]
+          and "未经生成模型复述" in r2["answer"],
+          r2["answer"][:100])
+    issues_back = _rag._recent_equation_issues(hist2)[0]
+    check(g, "跨轮回溯定位原始错误算式",
+          bool(issues_back) and issues_back[0]["claimed"] == 413698.63,
+          str(issues_back[:1]))
+
+
 def t_docgen():
     """Answer-to-Word export (v2.5.60): build + roundtrip + triggers.
 
@@ -2690,7 +2858,9 @@ GROUPS = {
     "ocr": [t_ocr],
     "actions": [t_actions],
     "kbtools": [t_kbtools],
-    "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness, t_agent_parity],
+    "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness,
+                    t_agent_parity, t_verify_guard, t_legalcalc,
+                    t_correction_loop],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],
