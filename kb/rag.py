@@ -173,6 +173,23 @@ SOURCE_LINE = re.compile(
     re.M)
 
 
+_FM_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n?", re.DOTALL)
+
+
+def _strip_frontmatter(text: str) -> str:
+    """Remove a leading YAML front-matter block (``---\\nid: ...\\n---``).
+
+    The bulk-imported law corpus (laws/content/*.md) stores metadata
+    (id/title/file/author/date) as front-matter. When a chunk consists only
+    of that block, quoting it verbatim as an "excerpt" leaked machine
+    metadata to the user (observed 2026-12-06), so hits are sanitised at the
+    single outgoing funnel and every prompt-side / excerpt use strips again.
+    """
+    if text.lstrip().startswith("---"):
+        return _FM_RE.sub("", text, count=1).strip() or text.strip()
+    return text
+
+
 def _out_hits(rows: list, idx, scores) -> list[dict]:
     """Build hits; `score` stays the raw cosine (or FTS relevance in fallback)."""
     out = []
@@ -181,7 +198,8 @@ def _out_hits(rows: list, idx, scores) -> list[dict]:
         out.append({
             "chunk_id": r["id"], "doc_id": r["doc_id"], "ord": r["ord"],
             "doc_name": r["doc_name"], "doc_path": r["doc_path"],
-            "text": r["text"], "score": round(float(scores[int(i)]), 4),
+            "text": _strip_frontmatter(str(r["text"] or "")),
+            "score": round(float(scores[int(i)]), 4),
         })
     # Display-layer normalisation. Anchored (not min-max): weak hits must NOT
     # read "100%" just because they are the best of a bad batch. The scale is
@@ -493,7 +511,18 @@ def _snippet_key_entity(hits: list[dict]) -> str | None:
 def _excerpt(hits: list[dict], limit: int = 260) -> str:
     if not hits:
         return ""
-    text = hits[0]["text"].strip()
+    # Skip chunks that are pure front-matter metadata; fall through to the
+    # first chunk with real prose, otherwise the quote becomes "「--- id: …」".
+    for h in hits:
+        raw = str(h.get("text") or "").strip()
+        body = _strip_frontmatter(raw)
+        if body and body != raw:
+            break
+        if body and not raw.lstrip().startswith("---"):
+            break
+    else:
+        body = hits[0]["text"].strip()
+    text = body
     # Overlapping chunks may begin mid-word ("nt 循环状态"); start at the first
     # CJK / capital letter so the snippet reads naturally.
     m = re.search(r"[\u4e00-\u9fffA-Z]", text)
@@ -509,8 +538,10 @@ def _clip_fragment(text: str, limit: int) -> str:
 
     Keeps the prompt small enough that a slow local model can eval it inside
     GEN_TIMEOUT, without touching what the user sees in the references.
+    Front-matter metadata is stripped so the model never sees (and never
+    echoes) ``---\\nid: ...`` blocks.
     """
-    text = (text or "").strip()
+    text = _strip_frontmatter((text or "").strip())
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + "…"

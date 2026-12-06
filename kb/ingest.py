@@ -28,6 +28,9 @@ DOCX_EXT = config.DOCX_EXT
 # Loaded once per process: starting RapidOCR costs ~1 s (model + ONNX session).
 _OCR_ENGINE = None
 _LOG = logging.getLogger(__name__)
+
+# Leading YAML front-matter of Markdown corpora (---\nid: ...\n---\n).
+_FM_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n?", re.DOTALL)
 PPTX_EXT = config.PPTX_EXT
 XLSX_EXT = config.XLSX_EXT
 EPUB_EXT = config.EPUB_EXT
@@ -692,6 +695,11 @@ def extract_text(path: Path) -> tuple[str, str]:
     text = _read_text(path)
     if ext in (".html", ".htm", ".xml"):
         return _html_to_text(text), "html"
+    # Markdown corpora (e.g. laws/content/*.md) often carry YAML front-matter
+    # (id/title/file/author/date). Without stripping, the first chunk is pure
+    # machine metadata and can be quoted verbatim as a user-facing excerpt.
+    if ext in (".md", ".markdown", ".txt"):
+        text = _FM_RE.sub("", text.lstrip(), count=1).strip() or text.strip()
     return text, ext.lstrip(".") or "text"
 
 

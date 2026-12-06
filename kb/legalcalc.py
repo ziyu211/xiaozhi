@@ -16,6 +16,7 @@ late_penalty(principal, days, lpr=None) -> str
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import urllib.request
@@ -165,6 +166,10 @@ def answer(query: str) -> str | None:
     q = (query or "").strip()
     if not q:
         return None
+    if re.search(r"诉讼时效", q):
+        lim = limitation(q)
+        if lim is not None:
+            return lim
     fee_q = bool(re.search(r"(诉讼费|受理费|案件受理费)", q))
     pen_q = bool(re.search(r"(违约金|逾期付款|逾期利息|滞纳金)", q))
     if not (fee_q or pen_q):
@@ -195,4 +200,117 @@ def answer(query: str) -> str | None:
     return "\n\n".join(parts) if parts else None
 
 
-__all__ = ["answer", "court_fee", "late_penalty", "fetch_lpr", "BRACKETS"]
+_DATE_RE = re.compile(
+    r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})\s*日?")
+
+
+def _limitation_dates(q: str) -> list[tuple[str, str, "dt.date"]]:
+    """Extract dated events as (prefix, suffix, date) around each match.
+
+    The suffix (text right after the date) is the reliable role signal in
+    Chinese: 「2023 年 6 月 1 日付款」「11 月 20 日才发现」. A shared ±window
+    would leak the previous date's role words into the next match's prefix.
+    """
+    out = []
+    for m in _DATE_RE.finditer(q):
+        try:
+            d = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            continue
+        prefix = q[max(0, m.start() - 10):m.start()]
+        suffix = q[m.end():m.end() + 10]
+        out.append((prefix, suffix, d))
+    return out
+
+
+def _plus_years(d: "dt.date", years: int) -> "dt.date":
+    """Same calendar day N years later, clamping Feb-29 to Feb-28."""
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # Feb 29 -> non-leap year
+        return d.replace(year=d.year + years, day=28)
+
+
+def limitation(q: str) -> str | None:
+    """Statute-of-limitations expiry date, computed by code.
+
+    Civil Code art. 188: three years from when the right holder knew or
+    should have known of the harm and the obligor. Art. 201: the starting
+    day itself does not count; art. 203: the corresponding day of the expiry
+    month is the last day - so expiry = start date + 3 years on the calendar.
+
+    With a contractual payment date, courts routinely hold the creditor
+    ``should have known`` at that date, so scenario A starts there. Scenario
+    B (the creditor genuinely learned later) needs proof and is shown for
+    comparison. Needs at least two dates; otherwise refuses to guess.
+    """
+    dates = _limitation_dates(q)
+    if len(dates) < 2:
+        return None
+    due = known = now = signed = None
+    for prefix, suffix, d in dates:
+        if re.search(r"(付款|支付|到期|还款|交货|交付|履行)", suffix) \
+                or re.search(r"(约定|应于|限于|前付|前支付)", prefix):
+            due = due or d
+        elif re.search(r"(发现|才知道|方知|得知)", suffix):
+            known = known or d
+        if re.search(r"(签订|签署)", suffix):
+            signed = signed or d
+        if re.search(r"(起诉|现在|如今|截至目前)", suffix) \
+                or re.search(r"(现在|如今|截至)", prefix):
+            now = now or d
+    if due is None:
+        # A payment/fulfilment date is what makes "should have known"
+        # defensible; without one there is no defensible start date.
+        return None
+    if now is None:
+        now = known or dates[-1][2]
+    expire_a = _plus_years(due, 3)
+    overdue = (now - expire_a).days
+
+    def _fmt(d: "dt.date") -> str:
+        return "%d 年 %d 月 %d 日" % (d.year, d.month, d.day)
+
+    lines = [
+        "【诉讼时效届满日（服务端按《民法典》规则计算，未经生成模型改写）】",
+        "",
+        "依据：《民法典》第 188 条（普通诉讼时效 3 年，自权利人知道或者应当"
+        "知道权利受到损害以及义务人之日起计算）；第 201 条（期间的开始当日"
+        "不计入）；第 203 条（到期月的对应日为期间的最后一日）。",
+        "",
+        "情形 A（主流裁判口径）：合同明确约定付款日，到期未收款一般推定"
+        "「应当知道」，时效自该日起算。",
+        "· 付款日：%s" % _fmt(due),
+        "· 届满日：%s（起算日 + 3 年对应日）" % _fmt(expire_a),
+    ]
+    if now > expire_a:
+        lines.append("· 以%s为准：已超过届满日 %d 天（约 %.1f 个月）。"
+                     % (_fmt(now), overdue, overdue / 30.44))
+    else:
+        lines.append("· 以%s为准：尚未届满，剩余 %d 天。"
+                     % (_fmt(now), -overdue))
+    if known is not None and known > due:
+        expire_b = _plus_years(known, 3)
+        lines += [
+            "",
+            "情形 B（主张实际知道）：如能举证到 %s 才知道权利受损"
+            "（例如对方隐瞒、从未催告），时效自该日重新起算，届满日为 %s。"
+            % (_fmt(known), _fmt(expire_b)),
+            "但注意：约定了明确付款日的，「应当知道」是默认推定，"
+            "「一直不知道」的举证难度很高。",
+        ]
+    lines += [
+        "",
+        "三点实务提示：",
+        "1. 超过诉讼时效仍可以起诉，法院应当受理且不得主动援引时效"
+        "（第 193 条）；但对方一旦提出时效抗辩，请求权通常无法胜诉。",
+        "2. 时效届满后对方同意履行或已自愿履行的，不得以时效届满为由"
+        "反悔或要求返还（第 192 条）——先催告试探再起诉是常见策略。",
+        "3. 时效可因催告、对方承诺付款、起诉等中断并重新起算 3 年"
+        "（第 195 条）；如期间曾催收过，届满日要从最后一次催收重新计算。",
+    ]
+    return "\n".join(lines)
+
+
+__all__ = ["answer", "court_fee", "late_penalty", "fetch_lpr", "limitation",
+           "BRACKETS"]

@@ -3009,6 +3009,65 @@ def t_fact_tables():
               and needle in r["answer"], (r.get("answer") or "")[:60])
 
 
+def t_frontmatter_limitation():
+    """v2.5.66: front-matter never leaks to users; limitation dates computed."""
+    g = "frontmatter_limitation"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import legalcalc as _lc, rag as _rag
+    except Exception as e:
+        check(g, "模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    fm = "---\nid: ff8081818c24e05b018c814e6de45ab5\ntitle: 民法典合同编解释\n" \
+         "file: abc.docx\nauthor: 最高人民法院\ndate: '2023-12-04'\n---\n"
+    check(g, "front-matter 剥离保留正文",
+          _rag._strip_frontmatter(fm + "第一条 正文").startswith("第一条"),
+          _rag._strip_frontmatter(fm + "第一条 正文")[:30])
+    hits = [
+        {"text": fm, "score": 1.0},
+        {"text": "第一条 诉讼时效期间为三年。", "score": 0.9},
+    ]
+    ex = _rag._excerpt(hits)
+    check(g, "纯元数据块被跳过、摘录取正文", "id: ff" not in ex and "第一条" in ex,
+          ex[:50])
+    h2 = _rag._out_hits(
+        [{"id": 1, "doc_id": 1, "ord": 0, "doc_name": "d", "doc_path": "p",
+          "text": fm + "正文"}], [0], [0.9])
+    check(g, "hits 出口统一剥离 front-matter",
+          "id: ff" not in h2[0]["text"], h2[0]["text"][:40])
+    check(g, "prompt 侧剥离", "id: ff" not in _rag._clip_fragment(
+        fm + "正文", 200), _rag._clip_fragment(fm + "正文", 200)[:30])
+
+    q = ("合同 2023 年 3 月 1 日签，约定 2023 年 6 月 1 日付款，对方一直没付，"
+         "我 2026 年 11 月 20 日才发现，现在起诉过诉讼时效了吗？请算出届满日。")
+    out = _lc.limitation(q)
+    check(g, "时效计算：届满日 2026-06-01",
+          bool(out) and "2026 年 6 月 1 日" in out, (out or "")[:80])
+    check(g, "时效计算：超期天数 172", "已超过届满日 172 天" in out, "")
+    check(g, "时效计算：情形 B 届满 2029-11-20",
+          "2029 年 11 月 20 日" in out, "")
+    check(g, "时效计算：附实务提示（起诉权不丧失）",
+          "第 193 条" in out and "不得主动援引" in out, "")
+    check(g, "无付款日不给数（不猜起算点）",
+          _lc.limitation("2023-03-01 签合同，2026-11-20 起诉，诉讼时效过了吗")
+          is None, "")
+    check(g, "单日期/无日期不触发",
+          _lc.limitation("诉讼时效一般是几年") is None
+          and _lc.limitation("付款日 2023 年 6 月 1 日，诉讼时效怎么算") is None,
+          "")
+    r = _rag.agent_ask(q)
+    check(g, "agent_ask 走确定性出口",
+          r.get("answer_kind") == "deterministic"
+          and "2026 年 6 月 1 日" in r["answer"],
+          "kind=%s" % r.get("answer_kind"))
+    r2 = _rag.agent_ask("诉讼时效届满后对方同意履行还能反悔吗")
+    check(g, "时效概念问题仍走正常路径（不当拦）",
+          r2.get("answer_kind") != "deterministic"
+          or "192" in r2["answer"],
+          "kind=%s" % r2.get("answer_kind"))
+
+
 GROUPS = {
     "infra": [t_infra],
     "auth": [t_auth, t_owner_scope],
@@ -3026,7 +3085,8 @@ GROUPS = {
     "kbtools": [t_kbtools],
     "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness,
                     t_agent_parity, t_verify_guard, t_legalcalc,
-                    t_correction_loop, t_guards_reuse, t_fact_tables],
+                    t_correction_loop, t_guards_reuse, t_fact_tables,
+                    t_frontmatter_limitation],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],
