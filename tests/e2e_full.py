@@ -2573,6 +2573,56 @@ def t_perf():
               "version=%d" % before)
 
 
+def t_agent_parity():
+    """hermes/zhishu capability parity (v2.5.61): file tools + progress guard
+    + deterministic history compression. Unit-level so the group stays fast.
+    """
+    g = "agent_parity"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import config, filetools, tools
+        import kb.rag as _rag
+    except Exception as e:
+        check(g, "parity 模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+    names = [s["function"]["name"] for s in tools.active_schemas()]
+    check(g, "文件工具已注册（file_read/write/list）",
+          all(n in names for n in ("file_read", "file_write", "file_list")),
+          "tools=%d" % len(names))
+    # owner-scoped write/read/list roundtrip
+    tok = filetools.set_owner("e2e_parity")
+    try:
+        r = filetools.file_write({"path": "parity.txt", "content": "对齐测试内容"})
+        check(g, "file_write 返回下载链接", "/api/workspace/download/" in r, r[:60])
+        check(g, "file_read 往返一致",
+              filetools.file_read({"path": "parity.txt"}) == "对齐测试内容", "")
+        check(g, "file_list 可见文件", "parity.txt" in filetools.file_list({}), "")
+        check(g, "路径穿越被拒绝", "禁止" in filetools.file_write(
+            {"path": "../evil.txt", "content": "x"}), "")
+        check(g, "二进制扩展名被拒绝", "拒绝" in filetools.file_write(
+            {"path": "evil.docx", "content": "x"}), "")
+    finally:
+        import pathlib as _pl
+        f = ROOT / "data" / "workspace" / "e2e_parity" / "parity.txt"
+        if f.exists():
+            f.unlink()
+        filetools.reset_owner(tok)
+    seen = {}
+    _rag._tool_progress_guard("same-result", seen)
+    second = _rag._tool_progress_guard("same-result", seen)
+    third = _rag._tool_progress_guard("same-result", seen)
+    check(g, "工具进度度量检测重复结果",
+          "进度提示" in second and "进度提示" in third, "")
+    msgs = [{"role": "user", "content": "第%d轮问题" % i, "attachments": [{"name": "x.txt"}]}
+            for i in range(12)]
+    comp = _rag.compress_history(msgs, keep=4)
+    check(g, "历史压缩保留窗口+摘要",
+          len(comp) == 5 and "早前对话摘要" in comp[0]["content"],
+          "len=%d" % len(comp))
+    check(g, "压缩输出仅 role/content（API 形状）",
+          all(set(m) == {"role", "content"} for m in comp), "")
+
+
 def t_docgen():
     """Answer-to-Word export (v2.5.60): build + roundtrip + triggers.
 
@@ -2640,7 +2690,7 @@ GROUPS = {
     "ocr": [t_ocr],
     "actions": [t_actions],
     "kbtools": [t_kbtools],
-    "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness],
+    "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness, t_agent_parity],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],

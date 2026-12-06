@@ -920,7 +920,10 @@ _TOOLS_HINT = (
     "当问题涉及当前时间、日期、数学计算、日期换算，或需要处理少量数据时，"
     "先调用工具取得准确结果，再据此回答。"
     "可用工具：get_time（当前时间）、calc（数学计算）、date_add（日期换算）、"
-    "run_python（受限 Python 表达式，用于数据/文本处理）。"
+    "run_python（受限 Python 表达式，用于数据/文本处理）、"
+    "web_search（联网搜索实时信息）。"
+    "当用户要求保存、记录、写入文件或给出下载链接时，调用 file_write"
+    "（写入用户专属工作区，返回下载链接）；查看已保存文件用 file_list、file_read。"
 )
 
 # v2.5.35: KB management tools advertised only when the model can handle
@@ -2089,6 +2092,68 @@ def _deterministic_answer(query: str) -> tuple[str, str] | None:
     return None
 
 
+def compress_history(messages: list[dict], keep: int | None = None) -> list[dict]:
+    """Deterministic history compaction (no model call, zero CPU cost).
+
+    Hermes does this with a dozen compressor modules; for a local 4B model a
+    short extractive summary of the evicted turns is enough to keep early
+    decisions visible without paying for a summarisation pass. Turns inside
+    the window are returned byte-identical, so existing behaviour is intact.
+    """
+    n = keep if keep is not None else config.HISTORY_TURNS * 2
+    clean = [{"role": m.get("role", "user"), "content": m.get("content", "")}
+             for m in messages]
+    if n <= 0 or len(messages) <= n:
+        return clean
+    evicted, recent = messages[:-n], messages[-n:]
+    if not evicted:
+        return clean
+    lines = []
+    for m in evicted:
+        role = "用户" if m.get("role") == "user" else "助手"
+        text = re.sub(r"\s+", " ", str(m.get("content") or "")).strip()
+        if not text:
+            continue
+        # Keep the opening and any file names / numbers: those are the facts
+        # a follow-up question usually refers back to.
+        atts = [a.get("name") for a in (m.get("attachments") or [])
+                if isinstance(a, dict) and a.get("name")]
+        tail = ("［附件：%s］" % "、".join(atts[:4])) if atts else ""
+        lines.append("- %s：%s%s" % (role, text[:90], tail))
+    # Output must be OpenAI-message-shaped only: extra keys (attachments)
+    # would be rejected by the llama-server chat-completions parser.
+    clean_recent = [{"role": m.get("role", "user"),
+                     "content": m.get("content", "")} for m in recent]
+    if not lines:
+        return clean_recent
+    summary = {"role": "user",
+               "content": "【早前对话摘要（已压缩，细节不再保留）】\n"
+                          + "\n".join(lines[-12:])}
+    return [summary] + clean_recent
+
+
+def _tool_progress_guard(result: str, seen: dict) -> str:
+    """Hermes-style falsifiable progress metric for the tool loop.
+
+    Returns a notice to inject into the tool message when the model keeps
+    calling tools with identical results (a stall), otherwise "". ``seen``
+    is per-generation state: {hash: count, "last": hash}.
+    """
+    import hashlib
+    key = hashlib.sha1((result or "").encode("utf-8", "replace")).hexdigest()
+    seen[key] = seen.get(key, 0) + 1
+    last = seen.get("last")
+    seen["last"] = key
+    if seen[key] >= 3:
+        return ("\n\n[进度提示] 该工具已连续返回相同结果 %d 次，"
+                "没有产生新信息。请停止重复调用，直接依据已有结果回答问题。"
+                % seen[key])
+    if key == last:
+        return ("\n\n[进度提示] 上次工具调用结果与此完全相同，"
+                "本次未产生新信息；请避免重复调用。")
+    return ""
+
+
 def _agent_generate(messages: list[dict], max_tokens: int,
                     temperature: float,
                     timeout: float | None = None) -> tuple[str | None, str]:
@@ -2106,6 +2171,7 @@ def _agent_generate(messages: list[dict], max_tokens: int,
     msgs = list(messages)
     schemas = tools.active_schemas()
     note = "llama-server"
+    seen: dict = {}
     for _ in range(config.TOOLS_MAX_ITERS):
         msg, note = client.chat_message(
             msgs, max_tokens=max_tokens, temperature=temperature,
@@ -2130,6 +2196,7 @@ def _agent_generate(messages: list[dict], max_tokens: int,
                           "请直接依据你的知识回答用户问题。")
             else:
                 result = tools.execute(name, args)
+            result += _tool_progress_guard(result, seen)
             msgs.append({"role": "tool",
                          "tool_call_id": tc.get("id", ""),
                          "content": result})
@@ -2159,6 +2226,7 @@ def _agent_generate_stream(messages: list[dict], max_tokens: int,
         return
     msgs = list(messages)
     schemas = tools.active_schemas()
+    seen: dict = {}
     for _ in range(config.TOOLS_MAX_ITERS):
         msg = None
         pending: list[str] = []
@@ -2195,6 +2263,7 @@ def _agent_generate_stream(messages: list[dict], max_tokens: int,
                           "请直接依据你的知识回答用户问题。")
             else:
                 result = tools.execute(name, args)
+            result += _tool_progress_guard(result, seen)
             msgs.append({"role": "tool",
                          "tool_call_id": tc.get("id", ""),
                          "content": result})

@@ -23,7 +23,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import actions, client, config, docgen, gguf_probe, ingest, kbtools, rag, store, users, voice
+from . import actions, client, config, docgen, filetools, gguf_probe, ingest, kbtools, rag, store, users, voice
 
 _JOBS: dict[str, dict] = {}
 _JOB_LOCK = threading.Lock()
@@ -633,6 +633,10 @@ class Handler(BaseHTTPRequestHandler):
     def _auth_gate(self) -> bool:
         self.user = self._current_user()
         if self.user:
+            # Workspace file tools read the owner from a ContextVar (thread
+            # isolated, ThreadingHTTPServer-safe) so the model can never
+            # touch another account's files.
+            filetools.set_owner(self.user.get("u", ""))
             return True
         # No WWW-Authenticate header on purpose: the browser must show the
         # in-page login overlay instead of the native Basic-auth dialog.
@@ -833,6 +837,34 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Disposition",
                                  'inline; filename="%s"' % _safe_name(fname))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if u.path.startswith("/api/workspace/download/"):
+                # Workspace file download: owner-scoped. The URL path is
+                # /api/workspace/download/<owner>/<rel/path> with a ?name=
+                # hint for Content-Disposition only.
+                rel = u.path[len("/api/workspace/download/"):]
+                parts = rel.split("/")
+                if len(parts) < 2 or not parts[0] or not parts[1]:
+                    return self._json({"error": "not found"}, 404)
+                owner, sub = parts[0], "/".join(parts[1:])
+                if owner != _safe_name(self.user.get("u", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                try:
+                    fp = filetools._resolve(sub, filetools.workspace_root(owner))
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                if not fp.is_file():
+                    return self._json({"error": "not found"}, 404)
+                data = fp.read_bytes()
+                mime = mimetypes.guess_type(fp.name)[0] or "text/plain"
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Disposition",
+                                 'inline; filename="%s"' % _safe_name(fp.name))
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -1347,8 +1379,10 @@ class Handler(BaseHTTPRequestHandler):
                 # Read history BEFORE persisting the current user turn, so the
                 # model sees the conversation as it stood (short-term recall).
                 conv = store.get_conversation(conv_id) or {}
-                history = [{"role": m["role"], "content": m["content"]}
-                           for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
+                history = rag.compress_history(
+                    [{"role": m["role"], "content": m["content"],
+                      "attachments": m.get("attachments") or []}
+                     for m in (conv.get("messages") or [])])
                 attachments = _chat_attachments_owned(
                     body.get("attachments"), self.user["u"])
                 att_texts = _extract_attachment_texts(
@@ -1427,8 +1461,10 @@ class Handler(BaseHTTPRequestHandler):
                         query[:24], cid or store.default_collection_id(),
                         owner=self.user["u"])
                 conv = store.get_conversation(conv_id) or {}
-                history = [{"role": m["role"], "content": m["content"]}
-                           for m in (conv.get("messages") or [])[-config.HISTORY_TURNS * 2:]]
+                history = rag.compress_history(
+                    [{"role": m["role"], "content": m["content"],
+                      "attachments": m.get("attachments") or []}
+                     for m in (conv.get("messages") or [])])
                 attachments = _chat_attachments_owned(
                     body.get("attachments"), self.user["u"])
                 att_texts = _extract_attachment_texts(

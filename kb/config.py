@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 # Keep in sync with Handler.server_version and the Web UI footer.
-APP_VERSION = "2.5.60"
+APP_VERSION = "2.5.61"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
@@ -183,6 +183,10 @@ TOOLS_ENABLED = (os.environ.get("LLAMA_KB_TOOLS", "1").strip().lower()
                  not in ("0", "false", "no", "off"))
 TOOLS_RUN_PYTHON = (os.environ.get("LLAMA_KB_TOOLS_RUN_PYTHON", "1").strip().lower()
                     not in ("0", "false", "no", "off"))
+# Per-owner workspace file tools (file_read / file_write / file_list): on by
+# default for 4B+ models; LLAMA_KB_TOOLS_FILES=0 disables them.
+TOOLS_FILES = (os.environ.get("LLAMA_KB_TOOLS_FILES", "1").strip().lower()
+               not in ("0", "false", "no", "off"))
 TOOLS_MAX_ITERS = int(os.environ.get("LLAMA_KB_TOOLS_MAX_ITERS", "4"))
 TOOLS_TIMEOUT = int(os.environ.get("LLAMA_KB_TOOLS_TIMEOUT", "8"))
 

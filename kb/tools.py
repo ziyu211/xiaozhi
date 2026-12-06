@@ -424,6 +424,10 @@ def execute(name: str, args: dict) -> str:
             # kb_load / kb_rebuild) share executors with the regex
             # action fast path; admin gating lives in kbtools._ctx().
             return kbtools.REGISTRY[name]["run"](args or {})
+        if config.TOOLS_FILES:
+            from . import filetools
+            if name in filetools.REGISTRY:
+                return filetools.REGISTRY[name](args or {})
         return "未知工具：%s" % name
     except Exception as e:  # noqa: BLE001 - never crash the agent loop
         return "工具执行失败：%s: %s" % (type(e).__name__, e)
@@ -488,4 +492,7 @@ def active_schemas() -> list[dict]:
            if config.TOOLS_RUN_PYTHON or s["function"]["name"] != "run_python"]
     if kbtools.kb_tools_active():
         out += kbtools.schemas()
+    if config.TOOLS_FILES:
+        from . import filetools
+        out += filetools.SCHEMAS
     return out
