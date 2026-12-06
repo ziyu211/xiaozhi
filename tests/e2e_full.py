@@ -2943,9 +2943,33 @@ def t_fact_tables():
     a = _md.answer("小孩发烧能吃布洛芬吗")
     check(g, "儿童用药明确拒答（不给成人剂量）",
           bool(a) and "不提供个体化剂量" in a and "0.2-0.4" not in a, (a or "")[:80])
-    a = _md.answer("阿司匹林的剂量是多少")
+    # v2.5.65: expanded from 2 to 10 common OTC drugs. Aspirin is now in-table;
+    # use a genuinely unlisted drug (amoxicillin, a prescription antibiotic)
+    # for the "no inventing numbers" assertion.
+    a = _md.answer("阿莫西林的剂量是多少")
     check(g, "未收录药物拒答（不留模型编造空间）",
           bool(a) and "未收录" in a and "不提供其剂量" in a, (a or "")[:80])
+    for q, needle in (("阿司匹林一次吃多少", "0.3-0.6 g"),
+                      ("氯雷他定剂量", "10 mg"),
+                      ("西替利嗪怎么吃", "5-10 mg"),
+                      ("蒙脱石散一次吃几袋", "3 g"),
+                      ("达喜的用量", "铝碳酸镁"),
+                      ("萘普生最大剂量", "萘普生"),
+                      ("维生素C一天吃多少", "1000 mg/日"),
+                      ("维生素D吃多少", "4000 IU")):
+        a = _md.answer(q)
+        check(g, "扩表命中：%s" % q,
+              bool(a) and "【成人常规剂量参考" in a and needle in a,
+              (a or "")[:60])
+    check(g, "抗过敏适应症不误判为过敏体质",
+          "【成人常规剂量参考 · 氯雷他定】" in (_md.answer("氯雷他定治疗过敏一次吃多少") or ""),
+          (_md.answer("氯雷他定治疗过敏一次吃多少") or "")[:60])
+    a = _md.answer("维C银翘片一次吃几片")
+    check(g, "复方制剂拒答（不按单方给数）",
+          bool(a) and "复方制剂" in a and "成人常规剂量参考" not in a, (a or "")[:60])
+    check(g, "儿童/孕妇用药仍拒答",
+          all("不提供个体化剂量" in (_md.answer(q) or "")
+              for q in ("小孩能吃阿司匹林吗", "孕妇能吃氯雷他定吗")), "")
     check(g, "非用药问题不误触发", _md.answer("今天天气怎么样") is None, "")
 
     # Finance: statutory rates, deductions, formulas and calculations.
