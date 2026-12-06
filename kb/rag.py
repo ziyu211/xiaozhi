@@ -8,7 +8,11 @@ import urllib.request
 
 import numpy as np
 
-from . import client, config, kbtools, legal_aliases, legalcalc, rewrite, store, tools, verify
+from . import client, config, guards, kbtools, legal_aliases, rewrite, store, tools
+
+# One pipeline drives all three answer guards. Module scope lets an extension
+# register a fact provider or checker once and affect every call afterwards.
+_GUARDS = guards.default_pipeline()
 
 SYSTEM_PROMPT = (
     "你是本地知识库助手。回答前先参考【内部知识库检索结果】（仅用于辅助），"
@@ -1550,97 +1554,33 @@ _SHORT_ACK_RE = re.compile(
     r"(?:呢|吗|吧|啊)?\s*[？?。.！!~～\s]*$", re.I)
 
 
-# v2.5.62 - correction-seeking follow-ups ("为什么之前回答错误", "问题出在
-# 哪里", "算错了吧"). The old pipeline fed the previous (wrong) assistant
-# answer back as history, so a 4B model simply repeated it as if it were the
-# correct answer. Detect these turns and strip the stale assistant answers
-# before generation so the model must recompute from the original question.
-_CHALLENGE_RE = re.compile(
-    r"(为什么|为啥|哪里|哪儿|问题出在|错在|不对|算错|写错|搞错|有误|"
-    r"不正确|不准确|重新(算|查|答|回答)|再算|重算|再查|确定吗|真的是|"
-    r"不是.{0,12}(吧|吗)|你说的是.{0,12}(吧|吗))"
-)
+# v2.5.63 - correction handling moved to kb.guards.CorrectionPolicy. These
+# names stay as thin forwarders so existing callers and tests keep working.
+_CHALLENGE_RE = re.compile(_GUARDS.correction.cfg.challenge_pattern)
 
 
 def is_correction_request(query: str) -> bool:
     """True for a follow-up that challenges a previous answer."""
-    q = (query or "").strip()
-    if not q or len(q) > 120:
-        return False
-    return bool(_CHALLENGE_RE.search(q))
+    return _GUARDS.correction.is_challenge(query)
 
 
 def strip_stale_assistant(history: list[dict] | None) -> list[dict]:
-    """Drop assistant answers that carry (or quote) a failed equation.
-
-    Keeping a wrong answer makes a small model anchor on its figures and
-    repeat them. On a correction chain the history contains both the original
-    wrong answer and a correction reply quoting the same bad number - both
-    must go. User turns are preserved so the original question stays in
-    context; assistant turns unrelated to the error are kept.
-    """
-    if not history:
-        return []
-    out = []
-    for m in history:
-        if m.get("role") == "assistant":
-            text = str(m.get("content") or "")
-            if (verify.check_equations(text)
-                    or "未经生成模型复述" in text
-                    or "已检测到上一轮算式错误" in text):
-                continue
-        out.append(m)
-    return out
+    """Drop assistant answers that carry or quote a failed answer."""
+    return _GUARDS.correction.strip_stale(history)
 
 
-_CORRECTION_HINT = (
-    "用户质疑了上一轮回答。上一轮回答可能有误，不要复述或引用它的任何结论或数字。"
-    "请从原始问题出发，优先使用工具/检索重新核算，并明确说明上一轮错在哪里。"
-)
+_CORRECTION_HINT = _GUARDS.correction.cfg.correction_hint
 
 
 def _recent_equation_issues(history: list[dict] | None,
                             lookback: int = 4) -> tuple[list[dict], str | None]:
-    """Find the most recent assistant answer containing a bad equation.
-
-    A correction reply quotes the bad number as prose ("上一轮写成了 X")
-    without an equals sign, so checking only the immediately previous turn
-    loses the error on the next follow-up. Scan back a few assistant turns and
-    use the newest real error - otherwise a third/fourth "问题出在哪里" starts
-    echoing the wrong figure again.
-    """
-    if not history:
-        return [], None
-    checked = 0
-    for m in reversed(history):
-        if m.get("role") != "assistant":
-            continue
-        checked += 1
-        text = str(m.get("content") or "")
-        issues = verify.check_equations(text)
-        if issues:
-            return issues, text
-        if checked >= lookback:
-            break
-    return [], None
+    """Find the newest assistant answer with a verified issue."""
+    return _GUARDS.correction.recent_issues(history, lookback)
 
 
 def _correction_context(history: list[dict] | None) -> str:
-    """Build a concrete correction directive from the previous answer.
-
-    Returns the detected bad equations from the last assistant turn, so the
-    model knows exactly which numbers to recheck instead of guessing what the
-    user is complaining about.
-    """
-    issues, _ = _recent_equation_issues(history)
-    if not issues:
-        return _CORRECTION_HINT
-    first = issues[0]
-    return (_CORRECTION_HINT
-            + " 已检测到上一轮算式错误：%s 实际应为 %s，上一轮写成了 %s。"
-              "请给出正确结果并说明错误原因。"
-              % (first["expression"], verify.fmt_number(first["computed"]),
-                 verify.fmt_number(first["claimed"])))
+    """Build a concrete correction directive from the previous answer."""
+    return _GUARDS.correction.directive(history)
 
 
 def _short_ack(query: str) -> str | None:
@@ -2371,11 +2311,10 @@ def _agent_general_impl(query: str, hits: list[dict], chitchat: bool,
     det = _deterministic_answer(query)
     if det is not None:
         return det[0], note, det[1]
-    # v2.5.62: same deterministic legal route as the KB-hit path above.
-    legal = legalcalc.answer(query)
-    if legal is not None:
-        return legal, ("诉讼费按法定分段表、违约金按央行现行 LPR 由服务端直接"
-                       "计算，未经生成模型改写"), "deterministic"
+    # v2.5.63: same deterministic fact route via the shared registry.
+    fact = _GUARDS.facts.resolve(query)
+    if fact is not None:
+        return fact.answer, fact.note, "deterministic"
     # Authoritative structured observations (wttr.in) are already a finished
     # answer. Never let the generator rewrite them — that is where invented
     # temperatures/dates came from under the 0.6B model.
@@ -2791,19 +2730,16 @@ def _agent_ask_unverified(query: str, top_k: int | None = None,
             emit('done', answer=det[0], note=note, answer_kind=det[1], hits=[])
         return {**base, "hits": [], "answer": det[0], "note": note,
                 "answer_kind": det[1], "deterministic": True}
-    # v2.5.62: legal fees and LPR penalties are deterministic facts, not
-    # judgements. Route them to code before the model can invent a bracket or
-    # a stale rate. Must sit ahead of the realtime branch, otherwise Bing
-    # snippets win and the model composes an unreliable number again.
-    legal = legalcalc.answer(query)
-    if legal is not None:
-        lnote = ("诉讼费按法定分段表、违约金按央行现行 LPR 由服务端直接计算，"
-                 "未经生成模型改写")
+    # v2.5.63: deterministic facts go through the shared provider registry.
+    # Must sit ahead of the realtime branch, otherwise Bing snippets win and
+    # the model composes an unreliable number again.
+    fact = _GUARDS.facts.resolve(query)
+    if fact is not None:
         emit('meta', hits=[], mode=mode, candidates=total, brief=brief,
              answer_kind="deterministic", deterministic=True)
-        emit('done', answer=legal, note=lnote,
+        emit('done', answer=fact.answer, note=fact.note,
              answer_kind="deterministic", hits=[])
-        return {**base, "hits": [], "answer": legal, "note": lnote,
+        return {**base, "hits": [], "answer": fact.answer, "note": fact.note,
                 "answer_kind": "deterministic", "deterministic": True}
     # Real-time / volatile tasks (weather, market quotes, FX, gold, news) win
     # over a matching *stale* passage: a "now" answer from an old document is
@@ -3010,53 +2946,36 @@ def _agent_ask_unverified(query: str, top_k: int | None = None,
 # ---------------------------------------------------------------------------
 
 def agent_ask(*args, **kwargs) -> dict:
-    """agent_ask with an arithmetic self-consistency guard on every answer.
+    """Agent ask with the reusable answer guards applied at one funnel.
 
-    Wraps :func:`_agent_ask_unverified` so all exit paths (no-hit general,
-    weak-match, exact QA, realtime, KB-generated, offline) are covered by one
-    check. SSE ``done`` events are guarded too, because the web client treats
-    them as authoritative; already-emitted ``delta`` tokens cannot be
-    retracted, but ``done`` / ``final`` overwrite the displayed text.
+    Wraps :func:`_agent_ask_unverified` so every exit path (no-hit general,
+    weak-match, exact QA, realtime, KB-generated, offline) shares the same
+    fact routing, correction handling and post-generation check. SSE ``done``
+    events are guarded too: the web client treats them as authoritative.
     """
     on_event = kwargs.get("on_event")
-
-    # v2.5.62 - correction loop: a follow-up that challenges the previous
-    # answer must not carry that (wrong) answer into the new generation.
-    # Strip the last assistant turn and tell the model to recompute.
     query = kwargs.get("query") if "query" in kwargs else (args[0] if args else "")
-    if is_correction_request(query):
-        original = kwargs.get("history")
-        prev_issues, _ = _recent_equation_issues(original)
-        if prev_issues:
-            # Deterministic meta-answer: the user is asking "where is the
-            # error". Code knows the exact arithmetic mismatch, so answer it
-            # directly instead of asking a 4B model to introspect (which used
-            # to make it repeat the wrong answer as if correct).
-            i = prev_issues[0]
-            diag = ("上一轮回答有一处算术错误：算式「%s」的正确结果是 %s，"
-                    "上一轮写成了 %s。因此上一轮基于该数字的分析不成立。"
-                    "错误由本地算式校验直接定位，未经生成模型复述；"
-                    "你可以重新提问，本次会用正确数据作答。" % (
-                        i["expression"], verify.fmt_number(i["computed"]),
-                        verify.fmt_number(i["claimed"])))
-            events = kwargs.get("on_event")
-            if events is not None:
-                events("meta", hits=[], mode="", candidates=0, brief=False,
-                       answer_kind="correction")
-                events("done", answer=diag, note="由算式自洽校验定位到上一轮错误，"
-                       "未调用生成模型", answer_kind="correction", hits=[])
-            return {"hits": [], "mode": "", "candidates": 0, "answer": diag,
-                    "note": "由算式自洽校验定位到上一轮错误，未调用生成模型",
-                    "answer_kind": "correction", "verification_failed": True}
-        hist = strip_stale_assistant(original)
-        hist.append({"role": "user",
-                     "content": "【纠错指令】" + _correction_context(original)})
-        kwargs["history"] = hist
+
+    pre = _GUARDS.pre(query, kwargs.get("history"))
+    if pre.shortcut:
+        if on_event is not None:
+            on_event("meta", hits=[], mode="", candidates=0, brief=False,
+                     answer_kind=pre.kind, deterministic=pre.deterministic)
+            on_event("done", answer=pre.answer, note=pre.note,
+                     answer_kind=pre.kind, hits=[])
+        res = {"hits": [], "mode": "", "candidates": 0, "answer": pre.answer,
+               "note": pre.note, "answer_kind": pre.kind,
+               "deterministic": pre.deterministic}
+        if pre.verification_failed:
+            res["verification_failed"] = True
+        return res
+    if pre.kind == "correction":
+        kwargs["history"] = pre.history
 
     if on_event is not None:
         def guarded_emit(etype: str, data: dict) -> None:
             if etype == "done" and data.get("answer"):
-                fixed, vnote = verify.verify_answer(data["answer"])
+                fixed, vnote = _GUARDS.post(data["answer"], query)
                 if vnote:
                     data = dict(data)
                     data["answer"] = fixed
@@ -3067,7 +2986,7 @@ def agent_ask(*args, **kwargs) -> dict:
 
     res = _agent_ask_unverified(*args, **kwargs)
     if res.get("answer"):
-        fixed, vnote = verify.verify_answer(res["answer"])
+        fixed, vnote = _GUARDS.post(res["answer"], query)
         if vnote:
             res = dict(res)
             res["answer"] = fixed

@@ -2677,7 +2677,9 @@ def t_verify_guard():
         _rag._agent_ask_unverified = lambda *a, **kw: {
             "answer": bad1, "note": "", "hits": [], "mode": "",
             "answer_kind": "general"}
-        r = _rag.agent_ask("帮我算一下标的额380万的诉讼费")
+        # Use an arithmetic-only query without legal keywords: fact routing
+        # now runs in pre(), so a legal query would shortcut before the stub.
+        r = _rag.agent_ask("请说明这个表达式的结果：380万 × 13.8% × (300/365) ≈ 413,698.63元")
         check(g, "包装器在所有出口生效",
               "数值校验" in r["answer"] and r.get("verification_failed") is True,
               r.get("note", ""))
@@ -2843,6 +2845,74 @@ def t_docgen():
           and "generated_doc" in ssrc, "")
 
 
+def t_guards_reuse():
+    """Reusable guard framework (v2.5.63): new domains need no RAG edit."""
+    g = "guards_reuse"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import guards
+        from kb import rag as _rag
+    except Exception as e:
+        check(g, "guards 包可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    check(g, "公共 API 齐备",
+          all(hasattr(guards, n) for n in (
+              "GuardPipeline", "CheckerRegistry", "FactRegistry",
+              "CorrectionPolicy", "default_pipeline", "Issue", "FactResult")), "")
+
+    p = guards.default_pipeline()
+
+    # Domain extension 1: a fact provider, e.g. a local dosage table.
+    class DosageProvider:
+        name = "dosage"
+
+        def answer(self, query):
+            if "阿司匹林" in query and "剂量" in query:
+                return guards.FactResult(answer="每日 100mg（示例）",
+                                         note="本地剂量表", provider=self.name)
+            return None
+
+    p.facts.register(DosageProvider())
+    r = p.pre("阿司匹林的剂量是多少？")
+    check(g, "自定义 FactProvider 注册即生效",
+          r.shortcut and r.deterministic and "100mg" in (r.answer or ""),
+          str(r)[:120])
+
+    # Domain extension 2: a checker joins post-check and correction detection
+    # through the shared registry, without any change in rag.py.
+    class RangeChecker:
+        name = "range"
+
+        def check(self, answer, query=""):
+            if "剂量 9999mg" in answer:
+                return [guards.Issue(kind="range", expression="剂量 9999mg",
+                                     computed=100, claimed=9999,
+                                     detail="剂量超出安全范围")]
+            return []
+
+        def warn(self, answer, issue):
+            return answer + "\n【范围校验】剂量异常", "范围校验未通过"
+
+    p.checkers.register(RangeChecker())
+    fixed, note = p.post("建议剂量 9999mg")
+    check(g, "自定义 Checker 注册即生效",
+          "范围校验" in fixed and "范围" in note, note)
+
+    hist = [{"role": "user", "content": "阿司匹林剂量"},
+            {"role": "assistant", "content": "建议剂量 9999mg"}]
+    r2 = p.pre("这不对", hist)
+    check(g, "新 Checker 自动纳入纠错检测",
+          r2.shortcut and r2.kind == "correction" and "9999" in (r2.answer or ""),
+          (r2.answer or "")[:120])
+
+    fresh = guards.default_pipeline()
+    r3 = fresh.pre("阿司匹林的剂量是多少？")
+    check(g, "pipeline 实例互相隔离", not r3.shortcut, str(r3)[:120])
+    check(g, "RAG 已接入通用管线",
+          isinstance(_rag._GUARDS, guards.GuardPipeline), type(_rag._GUARDS).__name__)
+
+
 GROUPS = {
     "infra": [t_infra],
     "auth": [t_auth, t_owner_scope],
@@ -2860,7 +2930,7 @@ GROUPS = {
     "kbtools": [t_kbtools],
     "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness,
                     t_agent_parity, t_verify_guard, t_legalcalc,
-                    t_correction_loop],
+                    t_correction_loop, t_guards_reuse],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],

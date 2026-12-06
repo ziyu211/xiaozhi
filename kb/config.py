@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 # Keep in sync with Handler.server_version and the Web UI footer.
-APP_VERSION = "2.5.62"
+APP_VERSION = "2.5.63"
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
