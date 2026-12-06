@@ -2573,6 +2573,58 @@ def t_perf():
               "version=%d" % before)
 
 
+def t_docgen():
+    """Answer-to-Word export (v2.5.60): build + roundtrip + triggers.
+
+    hermes/zhishu-style agents write files through a tool runtime; this
+    service has only a text channel, so the server exports document-style
+    answers itself. Guards: the .docx must roundtrip through our own
+    ingest parser, refusals / chit-chat must never produce files, and the
+    drafting prompt must be wired into the general path.
+    """
+    g = "docgen"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import docgen as _dg
+        from kb import ingest as _ing
+        import kb.rag as _rag
+    except Exception as e:
+        check(g, "docgen 可加载", False, "无法加载：%s" % e, warn=True)
+        return
+    data = _dg.build_docx("律师函", "尊敬的乙方：\n\n兹就《房屋租赁合同》函告如下。\n\n此致\n某某律师事务所\n2026年12月6日")
+    check(g, "build_docx 产出非空 zip", len(data) > 500 and data[:2] == b"PK",
+          "bytes=%d" % len(data))
+    import tempfile, os
+    tmp = Path(tempfile.gettempdir()) / "e2e_docgen_rt.docx"
+    tmp.write_bytes(data)
+    try:
+        text, kind = _ing.extract_text(tmp)
+        check(g, "生成的 docx 可被 ingest 反向解析",
+              kind == "docx" and "律师函" in text and "租赁合同" in text,
+              "kind=%s chars=%d" % (kind, len(text)))
+    finally:
+        tmp.unlink(missing_ok=True)
+    long_answer = "审查意见：\n1. 第三条租金金额留空。\n" * 30
+    check(g, "律师函类长回答触发导出",
+          bool(_dg.maybe_generate("审查合同，再出一份律师函和起诉状", long_answer)), "")
+    check(g, "拒答不生成文件",
+          _dg.maybe_generate("出一份律师函",
+                             "我无法直接生成文档。建议您咨询专业律师。") is None, "")
+    check(g, "闲聊不生成文件",
+          _dg.maybe_generate("你好", "您好，欢迎参观！") is None, "")
+    rsrc = (ROOT / "kb" / "rag.py").read_text(encoding="utf-8", errors="replace")
+    check(g, "DOC_PROMPT/_DOC_REQUEST_RE 已接线 general 路径",
+          "_DOC_REQUEST_RE" in rsrc and "DOC_PROMPT" in rsrc
+          and rsrc.count("att_turn = True") >= 2, "")
+    check(g, "起草请求命中触发正则",
+          bool(_rag._DOC_REQUEST_RE.search("你能直接生成文档吗？给我下载链接"))
+          and bool(_rag._DOC_REQUEST_RE.search("帮我出一份律师函和起诉状")), "")
+    ssrc = (ROOT / "kb" / "server.py").read_text(encoding="utf-8", errors="replace")
+    check(g, "server 两个 chat 分支均挂 generated_doc",
+          ssrc.count("_maybe_doc_attachment(query, answer, self.user[\"u\"])") == 2
+          and "generated_doc" in ssrc, "")
+
+
 GROUPS = {
     "infra": [t_infra],
     "auth": [t_auth, t_owner_scope],
@@ -2588,7 +2640,7 @@ GROUPS = {
     "ocr": [t_ocr],
     "actions": [t_actions],
     "kbtools": [t_kbtools],
-    "correctness": [t_weather_backup, t_realtime_fixes, t_correctness],
+    "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],

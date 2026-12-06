@@ -23,7 +23,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import actions, client, config, gguf_probe, ingest, kbtools, rag, store, users, voice
+from . import actions, client, config, docgen, gguf_probe, ingest, kbtools, rag, store, users, voice
 
 _JOBS: dict[str, dict] = {}
 _JOB_LOCK = threading.Lock()
@@ -482,6 +482,24 @@ def _attach_note(att_texts: list[dict], note: str) -> str:
         return ("已读取随消息上传的附件 %d 个（%s），回答结合附件内容"
                 % (len(att_texts), names))
     return note
+
+
+def _maybe_doc_attachment(query: str, answer: str, owner: str) -> dict | None:
+    """Export a document-style answer as a downloadable .docx attachment.
+
+    Document-drafting answers (lawyer letter, complaint text, contract
+    review) are written into the same per-owner attachment tree as user
+    uploads, so the existing download endpoint and UI cards just work.
+    Failures are silent: the text answer stays usable even if the export
+    breaks.
+    """
+    try:
+        made = docgen.maybe_generate(query, answer)
+        if not made:
+            return None
+        return _save_chat_attachments([made], owner)[0]
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _collection_state(mode: str, modes: str | None, n_docs: int) -> dict:
@@ -1375,8 +1393,13 @@ class Handler(BaseHTTPRequestHandler):
                     # Long-term memory: persist any preference/fact learned now.
                     rag.maybe_extract(query, answer, cid, conv_id,
                                       owner=self.user["u"])
-                store.add_message(conv_id, "assistant", answer,
-                                  res.get("hits", []), res.get("mode", ""), note)
+                gd = _maybe_doc_attachment(query, answer, self.user["u"])
+                store.add_message(
+                    conv_id, "assistant", answer,
+                    res.get("hits", []), res.get("mode", ""), note,
+                    [gd] if gd else None)
+                if gd:
+                    res["generated_doc"] = gd
                 res["answer"] = answer
                 res["conversation_id"] = conv_id
                 res["collection_id"] = cid
@@ -1460,12 +1483,14 @@ class Handler(BaseHTTPRequestHandler):
                     answer = res.get("answer") or "未生成答案，请查看下方命中片段。"
                     _note = _attach_note(att_texts, res.get("note", ""))
                     res["note"] = _note
+                    gd = _maybe_doc_attachment(query, answer, self.user["u"])
                     store.add_message(conv_id, "assistant", answer,
                                       res.get("hits", []), res.get("mode", ""),
-                                      _note)
+                                      _note, [gd] if gd else None)
                     rag.maybe_extract(query, answer, cid, conv_id,
                                       owner=self.user["u"])
                     self._sse({"type": "final", "answer": answer,
+                               "generated_doc": gd,
                                "answer_kind": res.get("answer_kind"),
                                "note": res.get("note", ""),
                                "hits": res.get("hits", []),

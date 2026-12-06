@@ -1060,7 +1060,7 @@ tbody tr:hover{background:#fbfdfb}
       <div class="foot"><span id="netNote">默认仅监听 127.0.0.1，数据不出本机。</span><br>
         <span id="lanAddr" style="display:none"></span>
         语音识别 / 合成均为进程内本地模型，不调用云端接口。<br>
-        run <code>switch_model.bat fast|slow</code> 切换生成模型后重启服务 · 0.0.0.0 监听所有网卡，换 Wi-Fi 自动适配证书，手机无需重装 CA · 版本 <b id="appVersion">2.5.59</b></div>
+        run <code>switch_model.bat fast|slow</code> 切换生成模型后重启服务 · 0.0.0.0 监听所有网卡，换 Wi-Fi 自动适配证书，手机无需重装 CA · 版本 <b id="appVersion">2.5.60</b></div>
     </div>
   </section>
 </div>
@@ -1667,6 +1667,7 @@ function renderMessages(msgs){
       '<button class="speak-btn" title="朗读这条回答" onclick="window.speakText(this)">'+
       svg('speaker',12)+'朗读</button></div>'+
       '<div class="bubble">'+esc(m.content)+'</div>'+
+      attachHTML(m.attachments)+
       refHTML(m.hits,'refs'+m.id)+'</div></div>'+noteHTML(m.note)).join('');
   $('view-chat').classList.toggle('centered',!msgs.length);
   $('chatStage').scrollTop=$('chatStage').scrollHeight;
@@ -1752,6 +1753,7 @@ async function send(){
         '<button class="speak-btn" title="朗读这条回答" onclick="window.speakText(this)">'+
         svg('speaker',12)+'朗读</button></div>'+
         '<div class="bubble">'+esc(j.answer||'（无生成结果）')+'</div>'+
+        attachHTML(j.generated_doc?[j.generated_doc]:[])+
         refHTML(j.hits,'refs-live-'+(++refSeq))+'</div></div>'+noteHTML(j.note);
     }
     refreshStatus();

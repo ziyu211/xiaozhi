@@ -70,6 +70,29 @@ _ATTACH_REFUSAL_RE = re.compile(
     r"|请.{0,4}咨询(专业)?(律师|法律)|需要.{0,6}(专业)?(律师|法律知识)"
     r"|超出.{0,6}(能力|范围)")
 
+# Drafting requests (lawyer letters, complaints, agreements, any document).
+# The server converts the finished text into a downloadable Word file, so the
+# model only needs to write the document TEXT — refusing with "I cannot
+# generate files" misunderstands the split of work.
+_DOC_REQUEST_RE = re.compile(
+    r"(出|写|拟|起草|生成|做).{0,8}(律师函|起诉状|答辩状|仲裁申请|通知书|"
+    r"告知书|协议|合同|申请书|证明|函)"
+    r"|(律师函|起诉状|答辩状|协议书|合同书|申请书).{0,8}(模板|范文|样)"
+    r"|(生成|导出|下载|转).{0,10}(word|Word|docx|文档|文书)")
+
+DOC_PROMPT = (
+    "你是运行在用户本机的本地知识库助手，具备文档生成能力（系统会自动把你回答中的"
+    "文书全文转成 Word 文件供用户下载）。用户要求起草文书或生成文档时，直接输出"
+    "完整文书全文：标题、称谓、正文条款、落款和日期，一气呵成，不要开场白和解释。\n"
+    "规则：\n"
+    "1. 若对话历史中已有起草好的文书，直接完整输出该文书全文；"
+    "不要说「如需请查看上文」或只给摘要。\n"
+    "2. 内容基于用户提供的材料（附件或历史消息）；材料没写明的用「____」占位，"
+    "不要编造具体金额、姓名或日期。\n"
+    "3. 结尾不要附加「您可以通过…下载」之类的话，Word 下载由系统自动提供。\n"
+    "4. 不要以「无法生成文件」为由拒绝：生成 Word 文件是系统的工作，你只需给出全文。"
+)
+
 # Voice-call mode: the answer is read aloud, so it must be short, spoken-style
 # and free of citation markers / headings that would be synthesised as noise.
 CALL_PROMPT = (
@@ -2234,6 +2257,13 @@ def _agent_general_impl(query: str, hits: list[dict], chitchat: bool,
         prompt, max_tokens, temperature, kind = (ATTACH_PROMPT, 768, 0.3,
                                                  "general")
         att_turn = True
+    elif _DOC_REQUEST_RE.search(query):
+        # Drafting request (lawyer letter / complaint / any document): the
+        # server exports the answer as a downloadable Word file, so the model
+        # must produce the full text, long-form, no tool calls.
+        prompt, max_tokens, temperature, kind = (DOC_PROMPT, 768, 0.3,
+                                                 "general")
+        att_turn = True
     else:
         prompt, max_tokens, temperature, kind = (GENERAL_PROMPT + _tools_hint(),
                                                  256, 0.3, "general")
@@ -2347,16 +2377,20 @@ def _agent_general(query: str, hits: list[dict], chitchat: bool,
     trimmed = _TRAILING_NOTE_RE.sub("", answer).strip()
     if trimmed:
         answer = trimmed
-    # Attachment turn but the model still refused ("请咨询专业律师…"): one
-    # stronger-directive retry before giving up, so an uploaded contract does
-    # not come back as a refusal.
+    # Attachment / drafting turn but the model still refused ("请咨询专业律师…"):
+    # one stronger-directive retry before giving up, so an uploaded contract or
+    # a drafting request does not come back as a refusal.
     _mb = str(kwargs.get("mblock") or "")
-    if "# 用户随消息上传的附件" in _mb and _ATTACH_REFUSAL_RE.search(answer or ""):
+    _att_turn = "# 用户随消息上传的附件" in _mb
+    if ((_att_turn or _DOC_REQUEST_RE.search(query))
+            and _ATTACH_REFUSAL_RE.search(answer or "")):
         try:
+            base_prompt = ATTACH_PROMPT if _att_turn else DOC_PROMPT
             rmsgs = [{"role": "system",
-                      "content": _stable_system(ATTACH_PROMPT)
-                                 + "\n\n重要：你完全有能力依据上方附件完成该任务。"
-                                   "现在就开始输出审查意见或文书正文，不要任何开场白。"}]
+                      "content": _stable_system(base_prompt)
+                                 + "\n\n重要：你完全有能力完成该任务。"
+                                   "现在就开始输出审查意见或文书全文，"
+                                   "不要任何开场白和拒绝。"}]
             if kwargs.get("history"):
                 rmsgs += list(kwargs["history"])[-6:]
             rmsgs.append({"role": "user",
