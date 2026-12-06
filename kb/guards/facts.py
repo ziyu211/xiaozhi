@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import legalcalc
+from .. import finance_rules, legalcalc, medical_dose
 from .base import FactProvider, FactResult
 
 
@@ -15,6 +15,34 @@ class LegalFeesProvider:
 
     def answer(self, query: str) -> FactResult | None:
         text = legalcalc.answer(query)
+        if text is None:
+            return None
+        return FactResult(answer=text, note=self.note, provider=self.name)
+
+
+class MedicalDoseProvider:
+    """Adult OTC doses from a narrow table; refuses everything else."""
+
+    name = "medical_dose"
+    note = ("剂量来自内置成人 OTC 说明书参考表；特殊人群与未收录药物一律拒答，"
+            "未经生成模型")
+
+    def answer(self, query: str) -> FactResult | None:
+        text = medical_dose.answer(query)
+        if text is None:
+            return None
+        return FactResult(answer=text, note=self.note, provider=self.name)
+
+
+class FinanceRulesProvider:
+    """Statutory tax rates, deduction rules and deterministic formulas."""
+
+    name = "finance_rules"
+    note = ("税率/口径/公式由服务端确定性规则给出；时效政策标注适用期限，"
+            "未经生成模型")
+
+    def answer(self, query: str) -> FactResult | None:
+        text = finance_rules.answer(query)
         if text is None:
             return None
         return FactResult(answer=text, note=self.note, provider=self.name)

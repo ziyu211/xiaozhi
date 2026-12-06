@@ -31,12 +31,13 @@ no web framework and no model dependency.
 from .base import Checker, FactProvider, FactResult, GuardConfig, Issue
 from .checkers import CheckerRegistry, EquationChecker
 from .correction import CorrectionPolicy
-from .facts import FactRegistry, LegalFeesProvider
+from .facts import (FactRegistry, FinanceRulesProvider, LegalFeesProvider,
+                    MedicalDoseProvider)
 from .pipeline import GuardPipeline, PreResult, default_pipeline
 
 __all__ = [
     "Checker", "FactProvider", "FactResult", "GuardConfig", "Issue",
     "CheckerRegistry", "EquationChecker", "CorrectionPolicy",
-    "FactRegistry", "LegalFeesProvider", "GuardPipeline", "PreResult",
-    "default_pipeline",
+    "FactRegistry", "LegalFeesProvider", "MedicalDoseProvider",
+    "FinanceRulesProvider", "GuardPipeline", "PreResult", "default_pipeline",
 ]

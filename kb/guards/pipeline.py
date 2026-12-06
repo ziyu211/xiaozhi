@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from .base import GuardConfig
 from .checkers import CheckerRegistry, EquationChecker
 from .correction import CorrectionPolicy
-from .facts import FactRegistry, LegalFeesProvider
+from .facts import (FactRegistry, FinanceRulesProvider, LegalFeesProvider,
+                    MedicalDoseProvider)
 
 
 @dataclass
@@ -62,11 +63,12 @@ class GuardPipeline:
 
 
 def default_pipeline() -> GuardPipeline:
-    """Ready-to-use guards: equation check, legal facts, correction policy."""
+    """Ready-to-use guards: equation check, three fact tables, correction."""
     config = GuardConfig()
     registry = CheckerRegistry([EquationChecker(tolerance=config.tolerance)])
     return GuardPipeline(
-        facts=FactRegistry([LegalFeesProvider()]),
+        facts=FactRegistry([LegalFeesProvider(), MedicalDoseProvider(),
+                            FinanceRulesProvider()]),
         checkers=registry,
         correction=CorrectionPolicy(checkers=registry, config=config),
     )

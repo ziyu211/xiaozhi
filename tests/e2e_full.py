@@ -2861,7 +2861,19 @@ def t_guards_reuse():
               "GuardPipeline", "CheckerRegistry", "FactRegistry",
               "CorrectionPolicy", "default_pipeline", "Issue", "FactResult")), "")
 
-    p = guards.default_pipeline()
+    # Isolated pipeline: the default one now carries real fact tables, which
+    # would answer before a test-only provider gets a chance.
+    reg = guards.CheckerRegistry([guards.EquationChecker()])
+    p = guards.GuardPipeline(
+        facts=guards.FactRegistry(),
+        checkers=reg,
+        correction=guards.CorrectionPolicy(checkers=reg),
+    )
+
+    default_p = guards.default_pipeline()
+    names = [x.name for x in default_p.facts.providers]
+    check(g, "默认管线注册三类事实源",
+          {"legal_fees", "medical_dose", "finance_rules"} <= set(names), str(names))
 
     # Domain extension 1: a fact provider, e.g. a local dosage table.
     class DosageProvider:
@@ -2907,10 +2919,70 @@ def t_guards_reuse():
           (r2.answer or "")[:120])
 
     fresh = guards.default_pipeline()
-    r3 = fresh.pre("阿司匹林的剂量是多少？")
+    r3 = fresh.pre("请介绍一下本地知识库")
     check(g, "pipeline 实例互相隔离", not r3.shortcut, str(r3)[:120])
     check(g, "RAG 已接入通用管线",
           isinstance(_rag._GUARDS, guards.GuardPipeline), type(_rag._GUARDS).__name__)
+
+
+def t_fact_tables():
+    """Domain fact tables (v2.5.64): dose and finance facts stay in code."""
+    g = "fact_tables"
+    try:
+        sys.path.insert(0, str(ROOT))
+        from kb import medical_dose as _md, finance_rules as _fr, rag as _rag
+    except Exception as e:
+        check(g, "事实表模块可加载", False, "无法加载：%s" % e, warn=True)
+        return
+
+    # Medical: table values, refusals for special populations and unlisted drugs.
+    a = _md.answer("对乙酰氨基酚一次吃多少")
+    check(g, "医学剂量表给出成人常规剂量与日上限",
+          bool(a) and "0.3-0.6" in a and "2 g/日" in a and "不构成用药建议" in a,
+          (a or "")[:80])
+    a = _md.answer("小孩发烧能吃布洛芬吗")
+    check(g, "儿童用药明确拒答（不给成人剂量）",
+          bool(a) and "不提供个体化剂量" in a and "0.2-0.4" not in a, (a or "")[:80])
+    a = _md.answer("阿司匹林的剂量是多少")
+    check(g, "未收录药物拒答（不留模型编造空间）",
+          bool(a) and "未收录" in a and "不提供其剂量" in a, (a or "")[:80])
+    check(g, "非用药问题不误触发", _md.answer("今天天气怎么样") is None, "")
+
+    # Finance: statutory rates, deductions, formulas and calculations.
+    a = _fr.answer("增值税税率是多少")
+    check(g, "增值税三档税率与 3% 征收率",
+          bool(a) and all(x in a for x in ("13%", "9%", "6%", "3%", "2026-01-01")),
+          (a or "")[:80])
+    a = _fr.answer("小规模纳税人征收率")
+    check(g, "小规模减按 1% 优惠标注期限",
+          bool(a) and "2027-12-31" in a and "减按 1%" in a, (a or "")[:80])
+    a = _fr.answer("子女教育专项附加扣除标准")
+    check(g, "专项附加扣除按项精确返回",
+          bool(a) and "2000 元/月/每孩" in a and "赡养老人" not in a, (a or "")[:80])
+    a = _fr.answer("固定资产折旧年限")
+    check(g, "法定折旧年限五档",
+          bool(a) and all(x in a for x in ("20 年", "10 年", "5 年", "4 年", "3 年")),
+          (a or "")[:80])
+    a = _fr.answer("100万元 年利率5% 10年 复利终值")
+    check(g, "复利终值确定性计算",
+          bool(a) and "1,628,894.63" in a and "不构成投资建议" in a, (a or "")[:80])
+    a = _fr.answer("100万元 年利率4.5% 30年 等额本息月供")
+    check(g, "等额本息月供确定性计算",
+          bool(a) and "月供 = " in a and "总还款" in a, (a or "")[:80])
+    a = _fr.answer("帮我算一下复利")
+    check(g, "参数不全时拒绝给数",
+          bool(a) and "不猜测缺失参数" in a and "元" not in a, (a or "")[:80])
+    check(g, "法律问题不误命中财务表",
+          _fr.answer("标的额380万一审诉讼费多少") is None, "")
+
+    # Full agent_ask: all three providers route deterministically.
+    for q, needle in (("对乙酰氨基酚一次吃多少", "2 g/日"),
+                      ("增值税税率是多少", "13%"),
+                      ("100万元 年利率5% 10年 复利终值", "1,628,894.63")):
+        r = _rag.agent_ask(q)
+        check(g, "agent_ask 确定性路由：%s" % q,
+              r.get("answer_kind") == "deterministic" and r.get("deterministic")
+              and needle in r["answer"], (r.get("answer") or "")[:60])
 
 
 GROUPS = {
@@ -2930,7 +3002,7 @@ GROUPS = {
     "kbtools": [t_kbtools],
     "correctness": [t_weather_backup, t_realtime_fixes, t_docgen, t_correctness,
                     t_agent_parity, t_verify_guard, t_legalcalc,
-                    t_correction_loop, t_guards_reuse],
+                    t_correction_loop, t_guards_reuse, t_fact_tables],
     "security": [t_security],
     "perf": [t_perf],
     "contract": [t_contract, t_tools_security],
